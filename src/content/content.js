@@ -3,7 +3,7 @@
   if (isSameLiveSession()) return;
   teardownPreviousSession();
 
-  const CONTENT_REV = "0.12.1";
+  const CONTENT_REV = "0.13.0";
   const TRACK_DEBOUNCE_MS = 400;
   let lastSignature = "";
   let trackTimer = 0;

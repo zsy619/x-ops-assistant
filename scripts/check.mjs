@@ -2,15 +2,24 @@ import { readFileSync } from "node:fs";
 import { buildSearchQuery, parseReplyDrafts, parseSearchKeywords, xWeightedLength } from "../src/lib/drafts.js";
 import { FEATURE_CATALOG, catalogStats, filterCatalog } from "../src/lib/catalog.js";
 import {
+  angleGapNotes,
   buildSearchQueryWithOps,
   conversationSearchQuery,
   draftLengthAdvice,
   engagementSnapshot,
   extractEntities,
+  firstLineCheck,
+  foldPreview,
+  goldenWindowNotes,
+  hookLibrary,
   localPublishCheck,
   mentionAfterLimit,
   normalizeThreadNumbers,
+  observeBaseline,
   parseMetric,
+  postingIntervalNotes,
+  reusableStructureNotes,
+  splitLinksToFirstReply,
   splitThread,
 } from "../src/lib/ops.js";
 
@@ -85,7 +94,7 @@ assert(content.includes("readTweetText"), "content script joins every visible po
 assert(content.includes("readViews"), "content script reads views from the status timestamp row");
 assert(content.includes('data-article-part="body"'), "content script reads current X articles");
 assert(content.includes("collectContextWhenReady"), "refresh waits for post or article text");
-assert(content.includes('CONTENT_REV = "0.12.1"'), "content script reports the reader revision");
+assert(content.includes('CONTENT_REV = "0.13.0"'), "content script reports the reader revision");
 assert(content.includes("visiblePosts"), "content script reads visible timeline posts");
 
 const sidepanel = readFileSync(new URL("../src/sidepanel/sidepanel.js", import.meta.url), "utf8");
@@ -105,7 +114,7 @@ assert(sidepanel.includes("getRefreshTab"), "refresh reads the X tab currently o
 assert(sidepanel.includes("已读取当前页正文"), "refresh confirms that page text was read");
 const sidepanelCss = readFileSync(new URL("../src/sidepanel/sidepanel.css", import.meta.url), "utf8");
 assert(!sidepanelCss.includes("max-height: 42px"), "current post text is no longer clipped to one line");
-assert(manifest.version === "0.12.1", "manifest version matches the reader revision");
+assert(manifest.version === "0.13.0", "manifest version matches the reader revision");
 assert(sidepanelHtml.includes('class="metric-row"'), "side panel shows metrics as chips");
 assert(sidepanelHtml.includes('class="segmented"'), "side panel uses segmented controls");
 assert(sidepanelCss.includes(".busy-progress"), "generation overlay uses a Material progress indicator");
@@ -115,6 +124,25 @@ assert(sidepanelHtml.includes('id="quoteSendBtn"'), "side panel can confirm quot
 assert(sidepanelHtml.includes('class="skip-link"'), "side panel has a skip link");
 assert(sidepanelHtml.includes("高级筛选"), "side panel groups advanced search filters");
 assert(sidepanelHtml.includes('id="setupBanner"'), "side panel shows an unconfigured model banner");
+assert(sidepanelHtml.includes('id="foldPreviewBtn"'), "side panel can preview fold lines");
+assert(sidepanelHtml.includes('id="splitLinkBtn"'), "side panel can split links into a first reply draft");
+assert(sidepanelHtml.includes('id="commandOverlay"'), "side panel has a command palette");
+assert(sidepanel.includes("openCommandPalette"), "side panel opens the command palette");
+assert(engagementSnapshot({ bookmarks: "26", views: "2.1万" }).bookmarkRateLabel !== "暂无查看数", "bookmark rate uses views");
+assert(foldPreview("第一行先写判断。\n第二行补步骤。").mobileLineCount >= 2, "fold preview counts lines");
+assert(firstLineCheck("大家好，今天分享一点想法。").notes.length > 0, "generic first line is flagged");
+assert(firstLineCheck("Cursor 这次更新后，我先看评论再决定回什么。").ok, "specific first line can pass");
+assert(splitLinksToFirstReply("结论先写完。https://example.com/a").reply.includes("https://example.com/a"), "links move to first reply");
+assert(!splitLinksToFirstReply("结论先写完。https://example.com/a").main.includes("https://example.com/a"), "main draft drops links");
+assert(reusableStructureNotes("随便写一句。").some((item) => item.includes("步骤")), "structure check asks for reusable form");
+assert(angleGapNotes([{ text: "先看评论再回复" }, { text: "先看评论再决定" }], "先看评论再回复").some((item) => item.includes("重叠") || item.includes("反复")), "angle gap finds repeated openings");
+assert(hookLibrary([{ tweetText: "Cursor 这次更新后，我先看评论再决定回什么。" }]).length === 1, "hook library keeps first lines");
+assert(goldenWindowNotes({ time: new Date(Date.now() - 20 * 60 * 1000).toISOString(), replies: [{ author: "读者", text: "具体步骤怎么走？" }] }).some((item) => item.includes("30 分钟")), "golden window detects the first half hour");
+assert(postingIntervalNotes(new Date(Date.now() - 30 * 60 * 1000).toISOString()).some((item) => item.includes("2 到 4 小时")), "posting interval warns about dense posting");
+assert(observeBaseline({
+  a: { metrics: { replies: "4", likes: "20", views: "8000", bookmarks: "12" } },
+  b: { metrics: { replies: "9", likes: "40", views: "12000", bookmarks: "30" } },
+}).some((item) => item.includes("中位数")), "baseline uses median");
 const llm = readFileSync(new URL("../src/lib/llm.js", import.meta.url), "utf8");
 assert(llm.includes("stream: true"), "model calls stream until the full answer arrives");
 assert(llm.includes("readSseCompletion"), "model stream is consumed to completion");
