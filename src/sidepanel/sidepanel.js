@@ -60,6 +60,43 @@ const VIEW_HINTS = {
 };
 
 
+const PAGE_REQUIRED_HINT = "当前页没有可读正文。请先打开帖子或文章，点刷新读到正文后再操作。";
+
+const PAGE_GATED_BUTTON_IDS = [
+  "analyzeBtn",
+  "recreateBtn",
+  "bookmarkBtn",
+  "genReplyBtn",
+  "keywordBtn",
+  "copyLinkBtn",
+  "openAuthorBtn",
+  "likeBtn",
+  "repostBtn",
+  "quoteFillBtn",
+  "quoteSendBtn",
+  "copyProfileBtn",
+  "openRepostSourceBtn",
+  "fillReplyBtn",
+  "fillPostBtn",
+  "sendReplyBtn",
+  "sendPostBtn",
+  "regenImageBtn",
+  "authorSearchBtn",
+  "quoteSearchBtn",
+  "conversationSearchBtn",
+  "compareDraftBtn",
+  "watchBtn",
+  "extractBtn",
+  "shareBtn",
+  "metricNoteBtn",
+  "goldenWindowBtn",
+  "mediaCheckBtn",
+  "angleGapBtn",
+  "angleGapOpsBtn",
+  "angleGapSimilarBtn",
+  "cashSearchBtn",
+];
+
 const ACTION_LABELS = {
   post: "写帖",
   reply: "生成评论",
@@ -345,6 +382,7 @@ if (previewMode) {
   if (els.setupBanner) els.setupBanner.hidden = true;
   bindPreview();
   applyContext(PREVIEW_CONTEXT);
+  syncPageActionState();
   renderKeywords([]);
   renderLibrary();
   renderBookmarks();
@@ -355,6 +393,7 @@ if (previewMode) {
   loadPreviewPrefs();
   loadComposerHeight();
   bindComposerResize();
+  bindFoldPreviewLayout();
   loadImageCount();
   bindImageCount();
   bindImagePreview();
@@ -394,6 +433,7 @@ async function init() {
   await loadTheme();
   await loadComposerHeight();
   bindComposerResize();
+  bindFoldPreviewLayout();
   await loadImageCount();
   bindImageCount();
   bindImagePreview();
@@ -402,6 +442,7 @@ async function init() {
   await refreshContext();
   await restoreWatch();
   renderContext(currentContext || {});
+  syncPageActionState();
   await renderLibrary();
   await renderBookmarks();
   await renderOpsHome();
@@ -725,6 +766,12 @@ function fitDraftHeight() {
   if (natural > COMPOSER_MIN_HEIGHT || userComposerHeight) applyComposerHeight(next);
 }
 
+function bindFoldPreviewLayout() {
+  if (!els.foldPreview || els.foldPreview.dataset.bound === "1") return;
+  els.foldPreview.dataset.bound = "1";
+  els.foldPreview.addEventListener("toggle", () => fitDraftHeight());
+}
+
 function bindComposerResize() {
   if (!els.composer || !els.composerResize || els.composerResize.dataset.bound === "1") return;
   els.composerResize.dataset.bound = "1";
@@ -787,7 +834,7 @@ function applyTheme(mode) {
 }
 
 function showVersion() {
-  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.13.2";
+  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.13.3";
   if (els.appVersion) els.appVersion.textContent = `v${version}`;
 }
 
@@ -1098,9 +1145,43 @@ async function refreshSearchIfNeeded() {
   }
 }
 
+function hasPageContent(context = currentContext) {
+  return Boolean(String(context?.tweetText || "").trim());
+}
+
+async function ensurePageContent() {
+  if (hasPageContent()) return true;
+  if (!previewMode) await refreshContext();
+  if (hasPageContent()) return true;
+  setHint(PAGE_REQUIRED_HINT, true);
+  syncPageActionState();
+  return false;
+}
+
+function syncPageActionState() {
+  const ready = hasPageContent();
+  document.body.dataset.pageReady = ready ? "1" : "0";
+  if (busy) return;
+  PAGE_GATED_BUTTON_IDS.forEach((id) => {
+    const button = document.getElementById(id);
+    if (button) button.disabled = !ready;
+  });
+  document.querySelectorAll("button[data-action]").forEach((button) => {
+    button.disabled = !ready;
+  });
+  const draftReady = Boolean(els.output?.value.trim());
+  [els.copyBtn, els.saveBtn].forEach((button) => {
+    if (button) button.disabled = !draftReady;
+  });
+  [els.fillReplyBtn, els.fillPostBtn, els.sendReplyBtn, els.sendPostBtn, els.regenImageBtn].forEach((button) => {
+    if (button) button.disabled = !ready || !draftReady;
+  });
+}
+
 function applyContext(context) {
   currentContext = context || {};
   renderContext(currentContext);
+  syncPageActionState();
   renderReplies(currentContext.replies || []);
   renderVisiblePosts(currentContext.visiblePosts || []);
   const nextKey = makeKeywordCacheKey(currentContext);
@@ -1154,7 +1235,7 @@ function renderContext(context) {
   const emptyHint =
     context.pageKind === "home" || context.pageKind === "page"
       ? "当前不在帖子或文章页。请打开一条帖子或文章，或把鼠标停在要处理的帖子上后再刷新。"
-      : "当前页没有可读正文。可以在上方补充要求后直接生成。";
+      : PAGE_REQUIRED_HINT;
   const body = [
     context.selection ? `选中文本：\n${context.selection}` : "",
     context.profile?.bio ? `简介：${context.profile.bio}` : "",
@@ -1363,6 +1444,7 @@ function renderSearchResults(items) {
 
 async function generate(action) {
   if (busy) return;
+  if (!(await ensurePageContent())) return;
   if (previewMode) {
     setBusy(true, `正在${ACTION_LABELS[action] || "生成"}…`);
     await new Promise((resolve) => setTimeout(resolve, 1100));
@@ -1380,7 +1462,7 @@ async function generate(action) {
   els.modelMeta.textContent = busyLabel;
   try {
     await persistWritingPrefs();
-    if (!currentContext?.tweetText) await refreshContext();
+    if (!(await ensurePageContent())) return;
     const result = await generateWithModel({
       action,
       context: buildGenerationContext(action),
@@ -1618,6 +1700,7 @@ async function reloadSearchResults() {
 }
 
 async function bookmarkCurrent() {
+  if (!(await ensurePageContent())) return;
   if (previewMode) {
     const ok = await confirmAction("确认收藏当前帖？", "预览模式不会点击 X 收藏，只演示确认步骤。");
     if (!ok) return setHint("已取消收藏。");
@@ -1667,6 +1750,7 @@ async function copyOutput() {
 }
 
 async function fillComposer(mode) {
+  if (!(await ensurePageContent())) return;
   const text = els.output.value.trim();
   if (!text) return setHint("还没有可填入的草稿。", true);
   const images = mode === "reply" ? [] : await draftImagesForPublish();
@@ -1711,6 +1795,7 @@ async function fillComposer(mode) {
 }
 
 async function sendDraft(mode) {
+  if (!(await ensurePageContent())) return;
   const text = els.output.value.trim();
   if (!text) return setHint("还没有可发送的草稿。", true);
   const label = mode === "reply" ? "评论" : "帖子";
@@ -1958,6 +2043,9 @@ async function send(type, payload) {
 }
 
 async function generateWithModel(payload) {
+  if (!String(payload.context?.tweetText || currentContext?.tweetText || "").trim()) {
+    throw new Error(PAGE_REQUIRED_HINT);
+  }
   const settings = await send("GET_SETTINGS");
   const origin = originFromBaseUrl(settings.baseUrl);
   const allowed = await chrome.permissions.contains({ origins: [origin] });
@@ -1972,6 +2060,7 @@ async function generateWithModel(payload) {
 }
 
 async function generateDraftImage(draft) {
+  if (!(await ensurePageContent())) return;
   const text = String(draft || "").trim();
   if (!text) throw new Error("请先生成或填写二创草稿，再配图。");
   const count = selectedImageCount();
@@ -2355,6 +2444,7 @@ function updateCharCount() {
   [els.copyBtn, els.fillReplyBtn, els.fillPostBtn, els.saveBtn, els.sendReplyBtn, els.sendPostBtn].forEach((button) => {
     if (button) button.disabled = empty || busy;
   });
+  syncPageActionState();
 }
 
 function setBusy(next, label) {
@@ -2367,7 +2457,10 @@ function setBusy(next, label) {
   document.body.dataset.busy = next ? "1" : "0";
   if (els.busyOverlay) els.busyOverlay.hidden = !next;
   if (next && label && els.busyTitle) els.busyTitle.textContent = label;
-  if (!next) updateCharCount();
+  if (!next) {
+    updateCharCount();
+    syncPageActionState();
+  }
 }
 
 function setStatus(text, kind) {
@@ -2420,6 +2513,7 @@ async function logOp(action, detail) {
 }
 
 async function copyCurrentLink() {
+  if (!(await ensurePageContent())) return;
   const url = currentContext?.tweetUrl || currentContext?.url;
   if (!url) return setHint("还没有可复制的帖子链接。", true);
   await navigator.clipboard.writeText(url);
@@ -2427,12 +2521,14 @@ async function copyCurrentLink() {
 }
 
 async function openAuthorProfile() {
+  if (!(await ensurePageContent())) return;
   const url = authorProfileUrl(currentContext?.handle || currentContext?.author);
   if (!url) return setHint("当前帖没有识别到作者账号。", true);
   await openUrl(url);
 }
 
 async function engageCurrent(kind) {
+  if (!(await ensurePageContent())) return;
   const turningOff = kind === "like" ? currentContext?.liked : currentContext?.reposted;
   const label = kind === "like" ? (turningOff ? "取消喜欢" : "喜欢") : turningOff ? "取消转发" : "转发";
   if (previewMode) {
@@ -2488,6 +2584,7 @@ function compareDraft() {
 }
 
 async function saveWatchNow() {
+  if (!(await ensurePageContent())) return;
   lastWatch = {
     tweetUrl: currentContext?.tweetUrl || "",
     tweetText: currentContext?.tweetText || "",
@@ -2503,6 +2600,7 @@ async function saveWatchNow() {
 }
 
 async function searchAuthorPosts() {
+  if (!(await ensurePageContent())) return;
   const handle = currentContext?.handle;
   if (!handle) return setHint("当前帖没有识别到作者账号。", true);
   els.searchInput.value = buildSearchQueryWithOps({
@@ -2786,6 +2884,7 @@ async function replyToVisibleComment(item) {
 }
 
 async function sendQuote() {
+  if (!(await ensurePageContent())) return;
   const text = els.output.value.trim();
   if (!text) return setHint("还没有可发送的引用评语。", true);
   const ok = await confirmAction("确认发送这条引用？", previewMode ? "预览模式不会真的发到 X。" : "发送前请再看一遍草稿。插件不会自动连发。");
@@ -2901,6 +3000,7 @@ async function queueMentions() {
 }
 
 async function fillQuote() {
+  if (!(await ensurePageContent())) return;
   const text = els.output.value.trim();
   if (!text) return setHint("还没有可填入的引用评语。", true);
   const images = await draftImagesForPublish();

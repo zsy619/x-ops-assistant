@@ -3,7 +3,7 @@
   if (isSameLiveSession()) return;
   teardownPreviousSession();
 
-  const CONTENT_REV = "0.13.2";
+  const CONTENT_REV = "0.13.3";
   const TRACK_DEBOUNCE_MS = 400;
   let lastSignature = "";
   let trackTimer = 0;
@@ -66,6 +66,7 @@ function bindContent() {
   };
   const onMessage = (message, sender, sendResponse) => {
     if (sender?.id && sender.id !== chrome.runtime.id) return;
+    if (!CONTENT_MESSAGE_TYPES.has(message?.type)) return;
     handleMessage(message)
       .then((result) => replyToSender(sendResponse, { ok: true, result }))
       .catch((error) => replyToSender(sendResponse, { ok: false, error: error.message || String(error) }));
@@ -929,6 +930,22 @@ async function withComposerLock(task) {
     composerBusy = false;
   }
 }
+
+const CONTENT_MESSAGE_TYPES = new Set([
+  "PING",
+  "GET_PAGE_CONTEXT",
+  "GET_SEARCH_RESULTS",
+  "FILL_COMPOSER",
+  "SUBMIT_COMPOSER",
+  "BOOKMARK_TWEET",
+  "UNBOOKMARK_TWEET",
+  "LIKE_TWEET",
+  "UNLIKE_TWEET",
+  "REPOST_TWEET",
+  "UNREPOST_TWEET",
+  "REPLY_TO_TWEET",
+  "OPEN_QUOTE",
+]);
 
 async function handleMessage(message) {
   switch (message?.type) {

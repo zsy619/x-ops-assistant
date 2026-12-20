@@ -41,9 +41,26 @@ chrome.action.onClicked.addListener(async (tab) => {
   }
 });
 
+const CONTENT_MESSAGE_TYPES = new Set([
+  "PING",
+  "GET_PAGE_CONTEXT",
+  "GET_SEARCH_RESULTS",
+  "FILL_COMPOSER",
+  "SUBMIT_COMPOSER",
+  "BOOKMARK_TWEET",
+  "UNBOOKMARK_TWEET",
+  "LIKE_TWEET",
+  "UNLIKE_TWEET",
+  "REPOST_TWEET",
+  "UNREPOST_TWEET",
+  "REPLY_TO_TWEET",
+  "OPEN_QUOTE",
+  "PAGE_CONTEXT_UPDATED",
+]);
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (sender?.id && sender.id !== chrome.runtime.id) return;
-  if (message?.type === "PAGE_CONTEXT_UPDATED") {
+  if (CONTENT_MESSAGE_TYPES.has(message?.type)) {
     return;
   }
   handleMessage(message)

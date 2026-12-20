@@ -11,6 +11,11 @@ body {
   background: var(--md-sys-color-surface);
 }
 
+button:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
 .sr-only {
   position: absolute;
   width: 1px;
@@ -690,7 +695,15 @@ body.is-resizing-composer {
 .composer-head .meta { margin-left: auto; }
 .composer-head h2 { font-size: 14px; }
 
-.composer-field { margin: 0; }
+.composer > * {
+  flex-shrink: 0;
+}
+
+.composer-field {
+  margin: 0;
+  flex: 0 0 auto;
+  min-width: 0;
+}
 
 .fold-preview {
   margin-top: 8px;
@@ -729,6 +742,8 @@ body.is-resizing-composer {
 }
 
 .composer textarea {
+  display: block;
+  width: 100%;
   min-height: 72px;
   max-height: none;
   overflow: auto;
@@ -742,7 +757,7 @@ body[data-draft="empty"] .composer textarea {
 
 .composer.is-sized .composer-field {
   display: flex;
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   min-height: 72px;
 }
 

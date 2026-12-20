@@ -102,7 +102,8 @@ assert(content.includes("readTweetText"), "content script joins every visible po
 assert(content.includes("readViews"), "content script reads views from the status timestamp row");
 assert(content.includes('data-article-part="body"'), "content script reads current X articles");
 assert(content.includes("collectContextWhenReady"), "refresh waits for post or article text");
-assert(content.includes('CONTENT_REV = "0.13.2"'), "content script reports the reader revision");
+assert(content.includes('CONTENT_REV = "0.13.3"'), "content script reports the reader revision");
+assert(content.includes("CONTENT_MESSAGE_TYPES"), "content script ignores background-only messages");
 assert(content.includes("attachComposerImages"), "post fill can insert draft images into the composer");
 assert(content.includes("visiblePosts"), "content script reads visible timeline posts");
 
@@ -127,7 +128,7 @@ assert(sidepanelCss.includes("min-height: 0"), "side panel scroll region can shr
 assert(sidepanelCss.includes("::-webkit-scrollbar"), "side panel shows a visible scrollbar");
 assert(sidepanelCss.includes("overflow-y: scroll"), "side panel keeps the scrollbar visible");
 assert(sidepanelHtml.indexOf('class="scroll"') < sidepanelHtml.indexOf('class="context-strip"'), "current post sits inside the page scroll region");
-assert(manifest.version === "0.13.2", "manifest version matches the reader revision");
+assert(manifest.version === "0.13.3", "manifest version matches the reader revision");
 assert(sidepanelHtml.includes('class="metric-row"'), "side panel shows metrics as chips");
 assert(sidepanelHtml.includes('class="segmented"'), "side panel uses segmented controls");
 assert(sidepanelCss.includes(".busy-progress"), "generation overlay uses a Material progress indicator");
@@ -144,6 +145,9 @@ assert(sidepanelHtml.includes('id="composerResize"'), "draft panel can be resize
 assert(sidepanel.includes("xops.composerHeight"), "draft panel height is remembered");
 assert(sidepanelCss.includes("ns-resize"), "draft panel resize handle uses a vertical drag cursor");
 assert(sidepanel.includes("fitDraftHeight"), "draft panel grows to fit the generated text");
+assert(sidepanelCss.includes(".composer > *"), "composer children keep their height instead of collapsing");
+assert(sidepanelCss.includes("flex-shrink: 0"), "opening fold preview does not squash the draft field");
+assert(sidepanel.includes("bindFoldPreviewLayout"), "opening fold preview refits the draft panel");
 assert(sidepanelHtml.includes('id="draftMedia"'), "recreate can show a generated image");
 assert(sidepanelHtml.includes('id="imageCount"'), "recreate can choose how many images to generate");
 assert(sidepanelHtml.includes('value="0">无</option>'), "recreate can skip image generation");
@@ -153,6 +157,11 @@ assert(sidepanel.includes("draftImagesForPublish"), "publish sends generated ima
 assert(sidepanelHtml.includes('id="imagePreview"'), "double-clicking a draft image opens a fullscreen preview");
 assert(sidepanel.includes("openImagePreview"), "image preview can step through every generated image");
 assert(sidepanel.includes("openCommandPalette"), "side panel opens the command palette");
+assert(sidepanel.includes("ensurePageContent"), "generation waits until the current page text is read");
+assert(sidepanel.includes("syncPageActionState"), "page actions stay disabled until the current post is read");
+assert(!sidepanel.includes("可以在上方补充要求后直接生成"), "empty pages no longer invite generation without post text");
+const serviceWorker = readFileSync(new URL("../src/background/service-worker.js", import.meta.url), "utf8");
+assert(serviceWorker.includes("CONTENT_MESSAGE_TYPES"), "service worker ignores content-script messages");
 assert(engagementSnapshot({ bookmarks: "26", views: "2.1万" }).bookmarkRateLabel !== "暂无查看数", "bookmark rate uses views");
 assert(foldPreview("第一行先写判断。\n第二行补步骤。").mobileLineCount >= 2, "fold preview counts lines");
 assert(firstLineCheck("大家好，今天分享一点想法。").notes.length > 0, "generic first line is flagged");
