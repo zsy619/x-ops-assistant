@@ -3,7 +3,22 @@
   if (isSameLiveSession()) return;
   teardownPreviousSession();
 
-  const CONTENT_REV = "0.13.3";
+  const CONTENT_REV = "0.13.4";
+  const CONTENT_MESSAGE_TYPES = new Set([
+    "PING",
+    "GET_PAGE_CONTEXT",
+    "GET_SEARCH_RESULTS",
+    "FILL_COMPOSER",
+    "SUBMIT_COMPOSER",
+    "BOOKMARK_TWEET",
+    "UNBOOKMARK_TWEET",
+    "LIKE_TWEET",
+    "UNLIKE_TWEET",
+    "REPOST_TWEET",
+    "UNREPOST_TWEET",
+    "REPLY_TO_TWEET",
+    "OPEN_QUOTE",
+  ]);
   const TRACK_DEBOUNCE_MS = 400;
   let lastSignature = "";
   let trackTimer = 0;
@@ -96,7 +111,9 @@ function collectContext() {
   const primary = findPrimaryTweet(articles);
   const tweet = readTweet(primary);
   const articleDoc = readArticleDocument();
-  const tweetText = pageKind === "article" ? articleDoc.text || tweet.text : tweet.text || articleDoc.text;
+  const tweetText =
+    (pageKind === "article" ? articleDoc.text || tweet.text : tweet.text || articleDoc.text) ||
+    (pageKind === "article" || pageKind === "status" ? readArticleFallbackText() : "");
   const replies =
     pageKind === "status" || pageKind === "article" || pageKind === "notifications" || pageKind === "bookmarks"
       ? articles
@@ -368,10 +385,25 @@ function readArticleDocument() {
   const onArticlePage = detectPageKind() === "article" || Boolean(titleNode || bodyNode);
   if (!onArticlePage) return { title: "", text: "", author: "", handle: "", url: "" };
   const title = textOf(titleNode) || textOf(document.querySelector("h1"));
-  const body = textOf(bodyNode);
+  const body = textOf(bodyNode) || textOf(bodyNode?.parentElement);
   const identity = articleIdentity();
-  const text = [title, body].filter(Boolean).join("\n\n");
+  const text = [title, body].filter(Boolean).join("\n\n") || readArticleFallbackText();
   return { title, text, author: identity.author, handle: identity.handle, url: location.href };
+}
+
+function readArticleFallbackText() {
+  const root =
+    document.querySelector('[data-article-part="body"]') ||
+    document.querySelector("main") ||
+    document.querySelector('[data-testid="primaryColumn"]') ||
+    document.body;
+  const raw = textOf(root);
+  if (!raw) return "";
+  const lines = raw
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !/^(文章|Get Comments|搜索|Search)$/i.test(line));
+  return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 function articleIdentity() {
@@ -497,7 +529,7 @@ function detectPageKind() {
   const articleDom = Boolean(
     document.querySelector('[data-article-part="body"], [data-article-part="title"], [data-testid="twitterArticleReadView"], [data-testid="twitterArticleTitle"]')
   );
-  if (path.includes("/article/") || path.startsWith("/i/article") || (path.includes("/status/") && articleDom)) return "article";
+  if (path.includes("/article/") || path.startsWith("/i/article") || articleDom) return "article";
   if (path.includes("/status/")) return "status";
   if (path.startsWith("/search")) return "search";
   if (path === "/home" || path === "/") return "home";
@@ -930,22 +962,6 @@ async function withComposerLock(task) {
     composerBusy = false;
   }
 }
-
-const CONTENT_MESSAGE_TYPES = new Set([
-  "PING",
-  "GET_PAGE_CONTEXT",
-  "GET_SEARCH_RESULTS",
-  "FILL_COMPOSER",
-  "SUBMIT_COMPOSER",
-  "BOOKMARK_TWEET",
-  "UNBOOKMARK_TWEET",
-  "LIKE_TWEET",
-  "UNLIKE_TWEET",
-  "REPOST_TWEET",
-  "UNREPOST_TWEET",
-  "REPLY_TO_TWEET",
-  "OPEN_QUOTE",
-]);
 
 async function handleMessage(message) {
   switch (message?.type) {

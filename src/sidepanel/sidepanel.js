@@ -420,6 +420,7 @@ async function init() {
     }
     if (postTabId && tabId && tabId !== postTabId && payload.pageKind !== "status" && payload.pageKind !== "article") return;
     if (tabId && (payload.pageKind === "status" || payload.pageKind === "article" || !postTabId)) postTabId = tabId;
+    if (!payload.tweetText && currentContext?.tweetText && samePageContext(payload, currentContext)) return;
     applyContext(payload);
   });
   chrome.tabs.onActivated.addListener(() => {
@@ -441,7 +442,9 @@ async function init() {
   await refreshSettings();
   await refreshContext();
   await restoreWatch();
-  renderContext(currentContext || {});
+  if (currentContext?.pageKind || currentContext?.tweetText || currentContext?.pageText) {
+    renderContext(currentContext);
+  }
   syncPageActionState();
   await renderLibrary();
   await renderBookmarks();
@@ -834,7 +837,7 @@ function applyTheme(mode) {
 }
 
 function showVersion() {
-  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.13.3";
+  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.13.4";
   if (els.appVersion) els.appVersion.textContent = `v${version}`;
 }
 
@@ -1103,7 +1106,7 @@ async function refreshContext() {
     if (!tab?.id) throw new Error("没有找到 x.com 标签页。请先打开帖子详情。");
     const response = await sendToTab(tab.id, { type: "GET_PAGE_CONTEXT" });
     if (!response?.ok) throw new Error(response?.error || "当前页还不能读取。");
-    const result = response.result || {};
+    const result = normalizePageContext(response.result || {});
     if ((result.pageKind === "status" || result.pageKind === "article") && !result.tweetText) {
       throw new Error("当前页正文还没读到。请等帖子加载完，再点刷新。");
     }
@@ -1145,8 +1148,27 @@ async function refreshSearchIfNeeded() {
   }
 }
 
+function pageBodyText(context = currentContext) {
+  const tweetText = String(context?.tweetText || "").trim();
+  if (tweetText) return tweetText;
+  if (["status", "article"].includes(context?.pageKind)) return String(context?.pageText || "").trim();
+  return String(context?.selection || "").trim();
+}
+
 function hasPageContent(context = currentContext) {
-  return Boolean(String(context?.tweetText || "").trim());
+  return Boolean(pageBodyText(context));
+}
+
+function samePageContext(left = {}, right = {}) {
+  const leftUrl = left.tweetUrl || left.url || "";
+  const rightUrl = right.tweetUrl || right.url || "";
+  return Boolean(leftUrl && rightUrl && leftUrl === rightUrl);
+}
+
+function normalizePageContext(context = {}) {
+  const next = { ...context };
+  if (!String(next.tweetText || "").trim()) next.tweetText = pageBodyText(next);
+  return next;
 }
 
 async function ensurePageContent() {
@@ -1179,7 +1201,7 @@ function syncPageActionState() {
 }
 
 function applyContext(context) {
-  currentContext = context || {};
+  currentContext = normalizePageContext(context || {});
   renderContext(currentContext);
   syncPageActionState();
   renderReplies(currentContext.replies || []);
@@ -1216,13 +1238,13 @@ function renderContext(context) {
   els.contextMeta.textContent = bits.join(" · ") || "已读取当前页";
   els.contextMeta.title = context.tweetUrl || context.url || "";
   const metrics = context.metrics || {};
-  renderMetricChips(context.tweetText ? metrics : null);
+  renderMetricChips(pageBodyText(context) ? metrics : null);
   els.bookmarkBtn.textContent = context.bookmarked ? "已收藏" : "收藏";
   if (els.likeBtn) els.likeBtn.textContent = context.liked ? "已喜欢" : "喜欢";
   if (els.repostBtn) els.repostBtn.textContent = context.reposted ? "已转发" : "转发";
   const snap = engagementSnapshot(context.metrics || {});
   if (els.engageMeta) {
-    els.engageMeta.textContent = context.tweetText
+    els.engageMeta.textContent = pageBodyText(context)
       ? `互动 ${snap.interactions} · 互动率 ${snap.rateLabel} · 收藏率 ${snap.bookmarkRateLabel} · 回复 ${shareLabel(snap.replies, snap.interactions)} · 转发 ${shareLabel(snap.reposts, snap.interactions)} · 喜欢 ${shareLabel(snap.likes, snap.interactions)}${context.mediaCount ? ` · 媒体 ${context.mediaCount}` : ""}${context.mediaKinds?.includes("gif") ? " · GIF" : ""}${context.cardTitle ? ` · 卡片 ${context.cardTitle}` : ""}`
       : "";
   }
@@ -1239,7 +1261,7 @@ function renderContext(context) {
   const body = [
     context.selection ? `选中文本：\n${context.selection}` : "",
     context.profile?.bio ? `简介：${context.profile.bio}` : "",
-    context.tweetText ? context.tweetText : "",
+    pageBodyText(context) ? pageBodyText(context) : "",
     context.quoteText ? `引用：${context.quoteText}` : "",
     context.pollOptions?.length ? `投票：${context.pollOptions.join(" / ")}` : "",
     context.communityNote ? `社区笔记：${context.communityNote}` : "",
@@ -1251,7 +1273,7 @@ function renderContext(context) {
     context.sensitive ? "当前帖有敏感媒体遮罩。" : "",
     context.cardDesc ? `卡片描述：${context.cardDesc}` : "",
     context.chatShell ? `当前是 ${context.chatShell} 页面，侧栏不读取私信正文。` : "",
-    !context.tweetText && context.pageText ? `页面摘录：\n${context.pageText}` : "",
+    !pageBodyText(context) && context.pageText ? `页面摘录：\n${context.pageText}` : "",
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -2037,13 +2059,17 @@ function runSafe(task) {
 
 async function send(type, payload) {
   if (!isRuntimeAlive()) throw new Error("Extension context invalidated");
-  const response = await chrome.runtime.sendMessage({ type, payload });
+  let response = await chrome.runtime.sendMessage({ type, payload });
+  if (!response?.ok && /未知请求|未知页面请求|插件后台没有响应/.test(response?.error || "插件后台没有响应")) {
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    response = await chrome.runtime.sendMessage({ type, payload });
+  }
   if (!response?.ok) throw new Error(response?.error || "插件后台没有响应");
   return response.result;
 }
 
 async function generateWithModel(payload) {
-  if (!String(payload.context?.tweetText || currentContext?.tweetText || "").trim()) {
+  if (!hasPageContent({ ...(currentContext || {}), ...(payload.context || {}) })) {
     throw new Error(PAGE_REQUIRED_HINT);
   }
   const settings = await send("GET_SETTINGS");
@@ -2319,6 +2345,11 @@ function isXUrl(url) {
 }
 
 async function getActiveXTab() {
+  const activeTabs = await chrome.tabs.query({ active: true });
+  const activeX = activeTabs.filter((tab) => tab?.id && isXUrl(tab.url));
+  const reading = activeX.find((tab) => /\/(?:status|article)\//.test(tab.url || ""));
+  if (reading) return reading;
+  if (activeX[0]) return activeX[0];
   const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
   if (active?.id && isXUrl(active.url)) return active;
   const windowTabs = await chrome.tabs.query({ lastFocusedWindow: true });
@@ -2395,7 +2426,8 @@ async function sendToTab(tabId, message) {
     }
   };
   let response = await deliver();
-  if (message?.type === "GET_PAGE_CONTEXT" && response?.result?.rev !== expectedRev) {
+  const stale = !response?.ok || (message?.type === "GET_PAGE_CONTEXT" && response?.result?.rev !== expectedRev);
+  if (stale) {
     await chrome.scripting.executeScript({
       target: { tabId },
       files: ["src/content/content.js"],

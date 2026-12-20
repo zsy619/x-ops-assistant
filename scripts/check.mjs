@@ -102,7 +102,8 @@ assert(content.includes("readTweetText"), "content script joins every visible po
 assert(content.includes("readViews"), "content script reads views from the status timestamp row");
 assert(content.includes('data-article-part="body"'), "content script reads current X articles");
 assert(content.includes("collectContextWhenReady"), "refresh waits for post or article text");
-assert(content.includes('CONTENT_REV = "0.13.3"'), "content script reports the reader revision");
+assert(content.includes('CONTENT_REV = "0.13.4"'), "content script reports the reader revision");
+assert(content.includes("readArticleFallbackText"), "article pages fall back to the visible reader text");
 assert(content.includes("CONTENT_MESSAGE_TYPES"), "content script ignores background-only messages");
 assert(content.includes("attachComposerImages"), "post fill can insert draft images into the composer");
 assert(content.includes("visiblePosts"), "content script reads visible timeline posts");
@@ -128,7 +129,7 @@ assert(sidepanelCss.includes("min-height: 0"), "side panel scroll region can shr
 assert(sidepanelCss.includes("::-webkit-scrollbar"), "side panel shows a visible scrollbar");
 assert(sidepanelCss.includes("overflow-y: scroll"), "side panel keeps the scrollbar visible");
 assert(sidepanelHtml.indexOf('class="scroll"') < sidepanelHtml.indexOf('class="context-strip"'), "current post sits inside the page scroll region");
-assert(manifest.version === "0.13.3", "manifest version matches the reader revision");
+assert(manifest.version === "0.13.4", "manifest version matches the reader revision");
 assert(sidepanelHtml.includes('class="metric-row"'), "side panel shows metrics as chips");
 assert(sidepanelHtml.includes('class="segmented"'), "side panel uses segmented controls");
 assert(sidepanelCss.includes(".busy-progress"), "generation overlay uses a Material progress indicator");
@@ -159,6 +160,8 @@ assert(sidepanel.includes("openImagePreview"), "image preview can step through e
 assert(sidepanel.includes("openCommandPalette"), "side panel opens the command palette");
 assert(sidepanel.includes("ensurePageContent"), "generation waits until the current page text is read");
 assert(sidepanel.includes("syncPageActionState"), "page actions stay disabled until the current post is read");
+assert(sidepanel.includes("normalizePageContext"), "article excerpts are treated as readable page content");
+assert(sidepanel.includes("samePageContext"), "empty page updates do not wipe already read post text");
 assert(!sidepanel.includes("可以在上方补充要求后直接生成"), "empty pages no longer invite generation without post text");
 const serviceWorker = readFileSync(new URL("../src/background/service-worker.js", import.meta.url), "utf8");
 assert(serviceWorker.includes("CONTENT_MESSAGE_TYPES"), "service worker ignores content-script messages");

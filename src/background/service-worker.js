@@ -63,6 +63,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (CONTENT_MESSAGE_TYPES.has(message?.type)) {
     return;
   }
+  if (!message?.type) return;
   handleMessage(message)
     .then((result) => sendResponse({ ok: true, result }))
     .catch((error) => sendResponse({ ok: false, error: error.message || String(error) }));
