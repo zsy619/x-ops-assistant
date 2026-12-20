@@ -323,6 +323,7 @@ const CHECKLIST_ITEMS = [
 const THEME_KEY = "xops.theme";
 const PREFS_KEY = "xops.preview.prefs";
 const COMPOSER_HEIGHT_KEY = "xops.composerHeight";
+const IMAGE_COUNT_KEY = "xops.imageCount";
 const COMPOSER_MIN_HEIGHT = 168;
 const COMPOSER_KEEP_ABOVE = 160;
 
@@ -341,6 +342,8 @@ if (previewMode) {
   loadPreviewPrefs();
   loadComposerHeight();
   bindComposerResize();
+  loadImageCount();
+  bindImageCount();
 } else {
   init().catch((error) => setStatus(error.message, "bad"));
 }
@@ -377,6 +380,8 @@ async function init() {
   await loadTheme();
   await loadComposerHeight();
   bindComposerResize();
+  await loadImageCount();
+  bindImageCount();
   showVersion();
   await refreshSettings();
   await refreshContext();
@@ -1374,10 +1379,14 @@ async function generate(action) {
       updateCharCount();
       if (["analyze", "digest", "faq", "dissent", "facts", "risk", "check"].includes(action)) switchTab("ops");
       if (action === "recreate") {
-        try {
-          await generateDraftImage(result.text);
-        } catch (error) {
-          setHint(`草稿已生成，但配图失败：${error.message || error}`, true);
+        if (selectedImageCount() === 0) {
+          renderDraftImages(null);
+        } else {
+          try {
+            await generateDraftImage(result.text);
+          } catch (error) {
+            setHint(`草稿已生成，但配图失败：${error.message || error}`, true);
+          }
         }
       }
     }
@@ -1391,7 +1400,9 @@ async function generate(action) {
           : action === "keywords"
             ? "已用 AI 生成搜索标签。可多选后组合查询。"
             : action === "recreate"
-              ? "二创草稿和配图已生成。确认后再填入或发送，配图需手动附上。"
+              ? selectedImageCount() === 0
+                ? "二创草稿已生成。当前设置为不配图。"
+                : "二创草稿和配图已生成。确认后再填入或发送，配图需手动附上。"
               : "草稿已生成。确认后再填入或发送。"
       );
     }
@@ -1444,7 +1455,10 @@ function applyPreviewGenerate(action) {
   };
   els.output.value = samples[action] || samples.rewrite;
   updateCharCount();
-  if (action === "recreate") renderDraftImages(previewDraftImages(els.output.value));
+  if (action === "recreate") {
+    if (selectedImageCount() === 0) renderDraftImages(null);
+    else renderDraftImages(previewDraftImages(els.output.value));
+  }
   els.modelMeta.textContent = "预览";
   if (["analyze", "digest", "faq", "dissent", "facts", "risk", "check"].includes(action)) switchTab("ops");
   setHint(["analyze", "digest", "faq", "dissent", "facts", "risk"].includes(action) ? "分析结果已写入草稿区。" : "草稿已生成。确认后再填入或发送。");
@@ -1923,6 +1937,12 @@ async function generateWithModel(payload) {
 async function generateDraftImage(draft) {
   const text = String(draft || "").trim();
   if (!text) throw new Error("请先生成或填写二创草稿，再配图。");
+  const count = selectedImageCount();
+  if (count === 0) {
+    renderDraftImages(null);
+    setHint("当前设置为不生成配图。");
+    return;
+  }
   if (previewMode) {
     renderDraftImages(previewDraftImages(text));
     setHint("预览模式已放入示意配图。");
@@ -1931,7 +1951,6 @@ async function generateDraftImage(draft) {
   setBusy(true, "正在生成配图…");
   try {
     const settings = await send("GET_SETTINGS");
-    const count = selectedImageCount();
     const promptResult = await generateWithModel({
       action: "imagePrompt",
       context: { ...buildGenerationContext("recreate"), selection: text },
@@ -1959,7 +1978,52 @@ async function generateDraftImage(draft) {
 }
 
 function selectedImageCount() {
-  return Math.min(4, Math.max(1, Number(els.imageCount?.value) || 4));
+  const value = Number(els.imageCount?.value);
+  if (value === 0) return 0;
+  return Math.min(4, Math.max(1, Number.isFinite(value) ? value : 4));
+}
+
+async function loadImageCount() {
+  let stored = null;
+  try {
+    stored = previewMode
+      ? localStorage.getItem(IMAGE_COUNT_KEY)
+      : (await chrome.storage.local.get(IMAGE_COUNT_KEY))[IMAGE_COUNT_KEY];
+  } catch {
+    stored = null;
+  }
+  if (els.imageCount && stored !== null && stored !== undefined && stored !== "") {
+    const value = String(stored);
+    if ([...els.imageCount.options].some((option) => option.value === value)) els.imageCount.value = value;
+  }
+  syncImageCountLabel();
+}
+
+async function saveImageCount() {
+  const value = String(selectedImageCount());
+  if (previewMode) localStorage.setItem(IMAGE_COUNT_KEY, value);
+  else await chrome.storage.local.set({ [IMAGE_COUNT_KEY]: value });
+}
+
+function bindImageCount() {
+  if (!els.imageCount || els.imageCount.dataset.bound === "1") return;
+  els.imageCount.dataset.bound = "1";
+  els.imageCount.addEventListener("change", () => {
+    syncImageCountLabel();
+    if (selectedImageCount() === 0) renderDraftImages(null);
+    runSafe(saveImageCount);
+  });
+}
+
+function syncImageCountLabel() {
+  if (!els.draftImageCount) return;
+  const count = selectedImageCount();
+  if (count === 0) {
+    els.draftImageCount.textContent = "不生成配图";
+    return;
+  }
+  const shown = draftImageState?.images?.length || 0;
+  els.draftImageCount.textContent = shown ? `配图 ${shown} 张` : "二创配图";
 }
 
 function previewDraftImages(text) {
@@ -1997,7 +2061,7 @@ function renderDraftImages(state) {
       return image;
     })
   );
-  if (els.draftImageCount) els.draftImageCount.textContent = `配图 ${images.length} 张`;
+  syncImageCountLabel();
   if (els.draftImageAlt) els.draftImageAlt.textContent = state.alt || "";
   fitDraftHeight();
 }

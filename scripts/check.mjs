@@ -137,6 +137,8 @@ assert(sidepanelCss.includes("ns-resize"), "draft panel resize handle uses a ver
 assert(sidepanel.includes("fitDraftHeight"), "draft panel grows to fit the generated text");
 assert(sidepanelHtml.includes('id="draftMedia"'), "recreate can show a generated image");
 assert(sidepanelHtml.includes('id="imageCount"'), "recreate can choose how many images to generate");
+assert(sidepanelHtml.includes('value="0">无</option>'), "recreate can skip image generation");
+assert(sidepanel.includes("xops.imageCount"), "recreate remembers the image count setting");
 assert(sidepanel.includes("selectedImageCount"), "recreate reads the requested image count");
 assert(sidepanel.includes("openCommandPalette"), "side panel opens the command palette");
 assert(engagementSnapshot({ bookmarks: "26", views: "2.1万" }).bookmarkRateLabel !== "暂无查看数", "bookmark rate uses views");
