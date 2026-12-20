@@ -2626,11 +2626,15 @@ async function fillFirstReply() {
 }
 
 function currentAnglePosts() {
-  return [
-    ...(lastSearchResults || []),
-    ...(currentContext?.searchResults || []),
-    ...(currentContext?.visiblePosts || []),
-  ];
+  const seen = new Set();
+  const posts = [];
+  for (const item of [...(lastSearchResults || []), ...(currentContext?.searchResults || []), ...(currentContext?.visiblePosts || [])]) {
+    const key = item.url || item.tweetUrl || item.text || item.tweetText || "";
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    posts.push(item);
+  }
+  return posts;
 }
 
 function showAngleGap() {
