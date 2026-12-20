@@ -2,6 +2,14 @@ import { readFileSync } from "node:fs";
 import { buildSearchQuery, parseReplyDrafts, parseSearchKeywords, xWeightedLength } from "../src/lib/drafts.js";
 import { FEATURE_CATALOG, catalogStats, filterCatalog } from "../src/lib/catalog.js";
 import {
+  clipPrompt,
+  composeXImagePrompt,
+  parseImagePlan,
+  visualAnchors,
+  xImageSpec,
+} from "../src/lib/image-prompt.js";
+import { buildMessages } from "../src/lib/prompts.js";
+import {
   angleGapNotes,
   buildSearchQueryWithOps,
   conversationSearchQuery,
@@ -94,7 +102,8 @@ assert(content.includes("readTweetText"), "content script joins every visible po
 assert(content.includes("readViews"), "content script reads views from the status timestamp row");
 assert(content.includes('data-article-part="body"'), "content script reads current X articles");
 assert(content.includes("collectContextWhenReady"), "refresh waits for post or article text");
-assert(content.includes('CONTENT_REV = "0.13.0"'), "content script reports the reader revision");
+assert(content.includes('CONTENT_REV = "0.13.2"'), "content script reports the reader revision");
+assert(content.includes("attachComposerImages"), "post fill can insert draft images into the composer");
 assert(content.includes("visiblePosts"), "content script reads visible timeline posts");
 
 const sidepanel = readFileSync(new URL("../src/sidepanel/sidepanel.js", import.meta.url), "utf8");
@@ -118,7 +127,7 @@ assert(sidepanelCss.includes("min-height: 0"), "side panel scroll region can shr
 assert(sidepanelCss.includes("::-webkit-scrollbar"), "side panel shows a visible scrollbar");
 assert(sidepanelCss.includes("overflow-y: scroll"), "side panel keeps the scrollbar visible");
 assert(sidepanelHtml.indexOf('class="scroll"') < sidepanelHtml.indexOf('class="context-strip"'), "current post sits inside the page scroll region");
-assert(manifest.version === "0.13.0", "manifest version matches the reader revision");
+assert(manifest.version === "0.13.2", "manifest version matches the reader revision");
 assert(sidepanelHtml.includes('class="metric-row"'), "side panel shows metrics as chips");
 assert(sidepanelHtml.includes('class="segmented"'), "side panel uses segmented controls");
 assert(sidepanelCss.includes(".busy-progress"), "generation overlay uses a Material progress indicator");
@@ -140,6 +149,9 @@ assert(sidepanelHtml.includes('id="imageCount"'), "recreate can choose how many 
 assert(sidepanelHtml.includes('value="0">无</option>'), "recreate can skip image generation");
 assert(sidepanel.includes("xops.imageCount"), "recreate remembers the image count setting");
 assert(sidepanel.includes("selectedImageCount"), "recreate reads the requested image count");
+assert(sidepanel.includes("draftImagesForPublish"), "publish sends generated images with the draft");
+assert(sidepanelHtml.includes('id="imagePreview"'), "double-clicking a draft image opens a fullscreen preview");
+assert(sidepanel.includes("openImagePreview"), "image preview can step through every generated image");
 assert(sidepanel.includes("openCommandPalette"), "side panel opens the command palette");
 assert(engagementSnapshot({ bookmarks: "26", views: "2.1万" }).bookmarkRateLabel !== "暂无查看数", "bookmark rate uses views");
 assert(foldPreview("第一行先写判断。\n第二行补步骤。").mobileLineCount >= 2, "fold preview counts lines");
@@ -162,6 +174,36 @@ assert(llm.includes("readSseCompletion"), "model stream is consumed to completio
 assert(llm.includes("generateImage"), "model helper can generate images");
 assert(llm.includes("/image_generation"), "MiniMax image generation uses the image endpoint");
 assert(llm.includes("n: count"), "image generation can request multiple images");
+assert(llm.includes("prompt_optimizer: false"), "image generation keeps the authored prompt unchanged");
+assert(llm.includes("spec?.aspectRatio"), "image generation follows the X aspect ratio");
+assert(xImageSpec(1).aspectRatio === "16:9", "single X image uses 16:9");
+assert(xImageSpec(4).aspectRatio === "1:1", "multi-image X posts use square tiles");
+const imagePlan = parseImagePlan("总调：quiet lab light\n第1张：chip on a dark bench\n第2张：cable detail\n替代文本：实验台上的芯片", 2);
+assert(imagePlan.shots.length === 2 && imagePlan.alt.includes("芯片"), "image plan parser reads series shots and alt text");
+const composed = composeXImagePrompt({
+  shot: imagePlan.shots[0],
+  series: imagePlan.series,
+  draft: "Cursor 这次更新后，我先看评论再决定回什么。",
+  context: { tweetText: "Cursor shipped a new review flow." },
+  count: 2,
+  index: 0,
+  spec: xImageSpec(2),
+});
+assert(composed.includes("No text"), "composed image prompt bans on-image text");
+assert(composed.includes("central 70"), "multi-image prompt keeps the subject centered for X crops");
+assert(composed.includes("Cursor"), "composed image prompt keeps post anchors");
+assert(composed.length <= 1500, "composed image prompt stays within the MiniMax limit");
+assert(clipPrompt("x".repeat(1800)).length <= 1500, "long image prompts are clipped to 1500 characters");
+assert(visualAnchors("看 GPT-6.3 和 Cursor").includes("Cursor"), "image anchors keep product names");
+const imagePromptMessages = buildMessages({
+  action: "imagePrompt",
+  settings: { language: "zh", tone: "builder" },
+  context: { tweetText: "芯片良率", selection: "先看证据链", imageCount: 2, imageSpec: xImageSpec(2).label },
+});
+assert(imagePromptMessages[1].content.includes("科技"), "image prompt task asks for a technology visual");
+assert(imagePromptMessages[1].content.includes("配图张数：2"), "image prompt task receives the requested image count");
+assert(sidepanel.includes("composeXImagePrompt"), "recreate composes an X-ready image prompt before generation");
+assert(sidepanel.includes("parseImagePlan"), "recreate parses a multi-shot image plan");
 const options = readFileSync(new URL("../src/options/options.js", import.meta.url), "utf8");
 assert(!options.includes("innerHTML"), "options page does not assign innerHTML");
 

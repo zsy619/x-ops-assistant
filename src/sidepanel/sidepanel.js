@@ -1,5 +1,11 @@
 import { PROVIDER_PRESETS } from "../lib/defaults.js";
 import { chatCompletion, generateImage } from "../lib/llm.js";
+import {
+  composeXImagePrompt,
+  fallbackImageAlt,
+  parseImagePlan,
+  xImageSpec,
+} from "../lib/image-prompt.js";
 import { buildMessages } from "../lib/prompts.js";
 import { originFromBaseUrl } from "../lib/storage.js";
 import { buildSearchQuery, parseReplyDrafts, parseSearchKeywords, xWeightedLength } from "../lib/drafts.js";
@@ -284,6 +290,12 @@ const els = {
   regenImageBtn: document.getElementById("regenImageBtn"),
   downloadImageBtn: document.getElementById("downloadImageBtn"),
   copyImageAltBtn: document.getElementById("copyImageAltBtn"),
+  imagePreview: document.getElementById("imagePreview"),
+  imagePreviewImg: document.getElementById("imagePreviewImg"),
+  imagePreviewMeta: document.getElementById("imagePreviewMeta"),
+  closeImagePreview: document.getElementById("closeImagePreview"),
+  prevImagePreview: document.getElementById("prevImagePreview"),
+  nextImagePreview: document.getElementById("nextImagePreview"),
 };
 
 let currentContext = null;
@@ -310,6 +322,7 @@ let firstReplyDraft = "";
 let lastPostAt = "";
 let userComposerHeight = 0;
 let draftImageState = null;
+let imagePreviewIndex = 0;
 const previewMode = !globalThis.chrome?.runtime?.sendMessage;
 const CHECKLIST_ITEMS = [
   ["read", "读完当前帖和评论"],
@@ -344,6 +357,7 @@ if (previewMode) {
   bindComposerResize();
   loadImageCount();
   bindImageCount();
+  bindImagePreview();
 } else {
   init().catch((error) => setStatus(error.message, "bad"));
 }
@@ -382,6 +396,7 @@ async function init() {
   bindComposerResize();
   await loadImageCount();
   bindImageCount();
+  bindImagePreview();
   showVersion();
   await refreshSettings();
   await refreshContext();
@@ -590,9 +605,14 @@ function bindWorkspace() {
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
-      if (!els.confirmOverlay.hidden) finishConfirm(false);
+      if (els.imagePreview && !els.imagePreview.hidden) closeImagePreview();
+      else if (!els.confirmOverlay.hidden) finishConfirm(false);
       else if (els.commandOverlay && !els.commandOverlay.hidden) closeCommandPalette();
       else if (!els.settingsOverlay.hidden) els.settingsOverlay.hidden = true;
+    }
+    if (els.imagePreview && !els.imagePreview.hidden && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+      event.preventDefault();
+      stepImagePreview(event.key === "ArrowRight" ? 1 : -1);
     }
   });
   document.addEventListener("keydown", (event) => {
@@ -767,7 +787,7 @@ function applyTheme(mode) {
 }
 
 function showVersion() {
-  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.13.0";
+  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.13.2";
   if (els.appVersion) els.appVersion.textContent = `v${version}`;
 }
 
@@ -782,6 +802,10 @@ function bindSettingsDialog() {
   });
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
+    if (els.imagePreview && !els.imagePreview.hidden) {
+      closeImagePreview();
+      return;
+    }
     if (!els.confirmOverlay.hidden) {
       finishConfirm(false);
       return;
@@ -1402,7 +1426,7 @@ async function generate(action) {
             : action === "recreate"
               ? selectedImageCount() === 0
                 ? "二创草稿已生成。当前设置为不配图。"
-                : "二创草稿和配图已生成。确认后再填入或发送，配图需手动附上。"
+                : "二创草稿和配图已生成。填入或发送时会把配图插入发帖框。"
               : "草稿已生成。确认后再填入或发送。"
       );
     }
@@ -1645,9 +1669,14 @@ async function copyOutput() {
 async function fillComposer(mode) {
   const text = els.output.value.trim();
   if (!text) return setHint("还没有可填入的草稿。", true);
+  const images = mode === "reply" ? [] : await draftImagesForPublish();
   const ok = await confirmAction(
     mode === "reply" ? "确认写入回复框？" : "确认写入发帖弹窗？",
-    previewMode ? "预览模式不会真的写入 X，只演示确认步骤。" : text
+    previewMode
+      ? "预览模式不会真的写入 X，只演示确认步骤。"
+      : images.length
+        ? `${text}\n\n将同时把 ${images.length} 张配图插入发帖框。`
+        : text
   );
   if (!ok) {
     setHint("已取消填入。");
@@ -1662,14 +1691,18 @@ async function fillComposer(mode) {
     await focusTab(tab.id);
     const response = await sendToTab(tab.id, {
       type: "FILL_COMPOSER",
-      payload: { text, mode },
+      payload: { text, mode, images },
     });
     if (!response?.ok) throw new Error(response?.error || "填入失败");
     setHint(
       response.result?.filled
         ? mode === "reply"
           ? "已写入当前帖的回复框，请你再确认是否发送。"
-          : "已写入发帖弹窗，请你再确认是否发送。"
+          : response.result?.attached
+            ? `已写入发帖弹窗，并插入 ${response.result.attached} 张配图。请你再确认是否发送。`
+            : images.length
+              ? response.result?.mediaReason || "文字已写入发帖弹窗，但配图没有插入。"
+              : "已写入发帖弹窗，请你再确认是否发送。"
         : response.result?.reason
     );
   } catch (error) {
@@ -1686,14 +1719,18 @@ async function sendDraft(mode) {
     setHint(ok ? `预览模式不会发送${label}。` : "已取消发送。");
     return;
   }
-  const ok = await confirmAction(`确认发送这条${label}？`, "发送前请再看一遍草稿。插件不会自动连发。");
+  const images = mode === "reply" ? [] : await draftImagesForPublish();
+  const ok = await confirmAction(
+    `确认发送这条${label}？`,
+    images.length ? `发送前请再看一遍草稿。将同时插入 ${images.length} 张配图。插件不会自动连发。` : "发送前请再看一遍草稿。插件不会自动连发。"
+  );
   if (!ok) return;
   try {
     const tab = await getPostTab();
     await focusTab(tab.id);
     const response = await sendToTab(tab.id, {
       type: "SUBMIT_COMPOSER",
-      payload: { text, mode },
+      payload: { text, mode, images },
     });
     if (!response?.ok) throw new Error(response?.error || "发送失败");
     if (response.result?.submitted) {
@@ -1948,30 +1985,58 @@ async function generateDraftImage(draft) {
     setHint("预览模式已放入示意配图。");
     return;
   }
-  setBusy(true, "正在生成配图…");
+  setBusy(true, "正在写配图提示词…");
   try {
     const settings = await send("GET_SETTINGS");
+    const spec = xImageSpec(count);
     const promptResult = await generateWithModel({
       action: "imagePrompt",
-      context: { ...buildGenerationContext("recreate"), selection: text },
+      context: {
+        ...buildGenerationContext("recreate"),
+        selection: text,
+        imageCount: count,
+        imageSpec: spec.label,
+      },
       instruction: els.instruction.value.trim(),
     });
-    const altResult = await generateWithModel({
-      action: "imageAlt",
-      context: { ...buildGenerationContext("recreate"), selection: text },
-      instruction: promptResult.text,
-    });
-    const result = await generateImage(settings, promptResult.text, count);
-    const alt = altResult.text.trim() || "二创配图";
+    const plan = parseImagePlan(promptResult.text, count);
+    if (!plan.shots.length) throw new Error("模型没有返回可用的配图提示词。");
+    let alt = plan.alt;
+    if (!alt) {
+      const altResult = await generateWithModel({
+        action: "imageAlt",
+        context: { ...buildGenerationContext("recreate"), selection: text, imageCount: count },
+        instruction: plan.shots.join("\n"),
+      });
+      alt = altResult.text.trim();
+    }
+    alt = alt || fallbackImageAlt(text, count);
+    const images = [];
+    const prompts = [];
+    for (let index = 0; index < count; index += 1) {
+      setBusy(true, `正在生成第 ${index + 1}/${count} 张配图…`);
+      const prompt = composeXImagePrompt({
+        shot: plan.shots[index],
+        series: plan.series,
+        draft: text,
+        context: currentContext || {},
+        count,
+        index,
+        spec,
+      });
+      prompts.push(prompt);
+      const result = await generateImage(settings, prompt, 1, { spec });
+      images.push({
+        src: result.images[0].src,
+        alt: `${alt}（${index + 1}/${count}）`,
+      });
+    }
     renderDraftImages({
-      images: result.images.map((item, index) => ({
-        src: item.src,
-        alt: `${alt}（${index + 1}/${result.images.length}）`,
-      })),
+      images,
       alt,
-      prompt: promptResult.text.trim(),
+      prompt: prompts[0] || promptResult.text.trim(),
     });
-    setHint(`已生成 ${result.images.length} 张二创配图。下载后可在发帖时手动附上，插件不会自动上传。`);
+    setHint(`已生成 ${images.length} 张科技向配图，规格按 ${spec.aspectRatio} 适配 X。填入或发送时会插入发帖框。`);
   } finally {
     setBusy(false);
   }
@@ -2015,6 +2080,52 @@ function bindImageCount() {
   });
 }
 
+function bindImagePreview() {
+  if (!els.imagePreview || els.imagePreview.dataset.bound === "1") return;
+  els.imagePreview.dataset.bound = "1";
+  els.closeImagePreview?.addEventListener("click", closeImagePreview);
+  els.prevImagePreview?.addEventListener("click", () => stepImagePreview(-1));
+  els.nextImagePreview?.addEventListener("click", () => stepImagePreview(1));
+  els.imagePreview.addEventListener("click", (event) => {
+    if (event.target === els.imagePreview) closeImagePreview();
+  });
+  els.imagePreview.addEventListener("keydown", (event) => trapDialogFocus(els.imagePreview, event));
+}
+
+function openImagePreview(index) {
+  const images = draftImageState?.images || [];
+  if (!images.length || !els.imagePreview) return;
+  imagePreviewIndex = Math.min(images.length - 1, Math.max(0, index));
+  renderImagePreview();
+  els.imagePreview.hidden = false;
+  els.closeImagePreview?.focus();
+}
+
+function closeImagePreview() {
+  if (els.imagePreview) els.imagePreview.hidden = true;
+}
+
+function stepImagePreview(delta) {
+  const images = draftImageState?.images || [];
+  if (images.length < 2) return;
+  imagePreviewIndex = (imagePreviewIndex + delta + images.length) % images.length;
+  renderImagePreview();
+}
+
+function renderImagePreview() {
+  const images = draftImageState?.images || [];
+  const item = images[imagePreviewIndex];
+  if (!item || !els.imagePreviewImg) return;
+  els.imagePreviewImg.src = item.src;
+  els.imagePreviewImg.alt = item.alt || "二创配图";
+  if (els.imagePreviewMeta) {
+    els.imagePreviewMeta.textContent = `${imagePreviewIndex + 1} / ${images.length}${item.alt ? ` · ${item.alt}` : ""}`;
+  }
+  const many = images.length > 1;
+  if (els.prevImagePreview) els.prevImagePreview.hidden = !many;
+  if (els.nextImagePreview) els.nextImagePreview.hidden = !many;
+}
+
 function syncImageCountLabel() {
   if (!els.draftImageCount) return;
   const count = selectedImageCount();
@@ -2029,12 +2140,13 @@ function syncImageCountLabel() {
 function previewDraftImages(text) {
   const label = String(text || "二创配图").slice(0, 18).replace(/[<>&]/g, "");
   const count = selectedImageCount();
+  const spec = xImageSpec(count);
   const colors = ["#d3e3fd", "#c2e7ff", "#e1e3e1", "#f0f4f9"];
   return {
     alt: `二创配图示意：${label}`,
     prompt: label,
     images: Array.from({ length: count }, (_, index) => {
-      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><rect width="1280" height="720" fill="${colors[index % colors.length]}"/><text x="64" y="360" fill="#041e49" font-size="42" font-family="sans-serif">${label} ${index + 1}</text></svg>`;
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${spec.width}" height="${spec.height}"><rect width="${spec.width}" height="${spec.height}" fill="${colors[index % colors.length]}"/><text x="64" y="${Math.round(spec.height / 2)}" fill="#041e49" font-size="42" font-family="sans-serif">${label} ${index + 1}</text></svg>`;
       return {
         src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
         alt: `二创配图示意 ${index + 1}：${label}`,
@@ -2050,14 +2162,19 @@ function renderDraftImages(state) {
   if (!images.length) {
     els.draftMedia.hidden = true;
     els.draftImageList.replaceChildren();
+    closeImagePreview();
     return;
   }
   els.draftMedia.hidden = false;
+  els.draftImageList.classList.toggle("is-square", images.length > 1);
+  els.draftImageList.classList.toggle("is-single", images.length === 1);
   els.draftImageList.replaceChildren(
-    ...images.map((item) => {
+    ...images.map((item, index) => {
       const image = document.createElement("img");
       image.src = item.src;
       image.alt = item.alt || state.alt || "二创配图";
+      image.title = "双击全屏预览";
+      image.addEventListener("dblclick", () => openImagePreview(index));
       return image;
     })
   );
@@ -2076,6 +2193,29 @@ function downloadDraftImage() {
     link.click();
   });
   setHint(`已开始下载 ${images.length} 张配图。发帖时请手动附上，并补替代文本。`);
+}
+
+async function draftImagesForPublish() {
+  const images = draftImageState?.images || [];
+  const ready = [];
+  for (const image of images.slice(0, 4)) {
+    if (!image?.src) continue;
+    ready.push({ src: await imageSrcToDataUrl(image.src), alt: image.alt || "" });
+  }
+  return ready;
+}
+
+async function imageSrcToDataUrl(src) {
+  if (String(src).startsWith("data:")) return src;
+  const response = await fetch(src);
+  if (!response.ok) throw new Error("配图读取失败，发布时无法插入图片。");
+  const blob = await response.blob();
+  return await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("配图转换失败，发布时无法插入图片。"));
+    reader.readAsDataURL(blob);
+  });
 }
 
 async function copyDraftImageAlt() {
@@ -2653,7 +2793,8 @@ async function sendQuote() {
   if (previewMode) return setHint("预览模式不会发送引用。");
   await fillQuote();
   const tab = await getPostTab();
-  const response = await sendToTab(tab.id, { type: "SUBMIT_COMPOSER", payload: { text, mode: "post" } });
+  const images = await draftImagesForPublish();
+  const response = await sendToTab(tab.id, { type: "SUBMIT_COMPOSER", payload: { text, mode: "post", images } });
   if (!response?.ok) throw new Error(response?.error || "引用发送失败");
   setHint(response.result?.submitted ? "已提交引用。请在 X 页面确认是否发出。" : response.result?.reason || "引用已填入，但还没有发出。", !response.result?.submitted);
 }
@@ -2762,14 +2903,24 @@ async function queueMentions() {
 async function fillQuote() {
   const text = els.output.value.trim();
   if (!text) return setHint("还没有可填入的引用评语。", true);
-  const ok = await confirmAction("确认写入引用框？", previewMode ? "预览模式不会真的写入 X。" : text);
+  const images = await draftImagesForPublish();
+  const ok = await confirmAction(
+    "确认写入引用框？",
+    previewMode ? "预览模式不会真的写入 X。" : images.length ? `${text}\n\n将同时把 ${images.length} 张配图插入引用框。` : text
+  );
   if (!ok) return setHint("已取消引用。");
   if (previewMode) return setHint("预览模式不会打开引用框。");
   const tab = await getPostTab();
   await focusTab(tab.id);
-  const response = await sendToTab(tab.id, { type: "OPEN_QUOTE", payload: { text } });
+  const response = await sendToTab(tab.id, { type: "OPEN_QUOTE", payload: { text, images } });
   if (!response?.ok) throw new Error(response?.error || "引用失败");
-  setHint(response.result?.opened ? "已写入引用框，请你再确认是否发送。" : response.result?.reason);
+  setHint(
+    response.result?.opened
+      ? response.result?.attached
+        ? `已写入引用框，并插入 ${response.result.attached} 张配图。请你再确认是否发送。`
+        : "已写入引用框，请你再确认是否发送。"
+      : response.result?.reason
+  );
 }
 
 async function copyProfileLink() {

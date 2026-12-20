@@ -28,20 +28,21 @@ export async function chatCompletion(settings, messages) {
   return result;
 }
 
-export async function generateImage(settings, prompt, count = 1) {
+export async function generateImage(settings, prompt, count = 1, options = {}) {
   assertSettings(settings);
   const text = String(prompt || "").trim();
   if (!text) throw new Error("还没有可用于生图的提示词。");
   const total = Math.min(4, Math.max(1, Number(count) || 1));
+  const spec = options.spec || null;
   const baseUrl = normalizeBaseUrl(settings.baseUrl);
   const images = isMiniMaxBase(baseUrl)
-    ? await generateMiniMaxImage(settings, baseUrl, text, total)
-    : await generateOpenAiImage(settings, baseUrl, text, total);
+    ? await generateMiniMaxImage(settings, baseUrl, text, total, spec)
+    : await generateOpenAiImage(settings, baseUrl, text, total, spec);
   if (!images.length) throw new Error("生图接口没有返回可用图片。");
   return { images, prompt: text };
 }
 
-async function generateMiniMaxImage(settings, baseUrl, prompt, count) {
+async function generateMiniMaxImage(settings, baseUrl, prompt, count, spec) {
   const response = await fetch(joinUrl(baseUrl, "/image_generation"), {
     method: "POST",
     headers: {
@@ -51,10 +52,10 @@ async function generateMiniMaxImage(settings, baseUrl, prompt, count) {
     body: JSON.stringify({
       model: "image-01",
       prompt: prompt.slice(0, 1500),
-      aspect_ratio: "16:9",
+      aspect_ratio: spec?.aspectRatio || "16:9",
       response_format: "base64",
       n: count,
-      prompt_optimizer: true,
+      prompt_optimizer: false,
     }),
   });
   const raw = await response.text();
@@ -75,7 +76,7 @@ async function generateMiniMaxImage(settings, baseUrl, prompt, count) {
   return images.slice(0, count);
 }
 
-async function generateOpenAiImage(settings, baseUrl, prompt, count) {
+async function generateOpenAiImage(settings, baseUrl, prompt, count, spec) {
   const model = /dall-e|gpt-image|image/i.test(settings.model) ? settings.model : "dall-e-3";
   const batch = /dall-e-3/i.test(model) ? 1 : count;
   const images = [];
@@ -89,7 +90,7 @@ async function generateOpenAiImage(settings, baseUrl, prompt, count) {
       body: JSON.stringify({
         model,
         prompt: prompt.slice(0, 1500),
-        size: "1792x1024",
+        size: spec?.openAiSize || "1792x1024",
         response_format: "b64_json",
         n: Math.min(batch, count - images.length),
       }),

@@ -782,6 +782,10 @@ body[data-draft="empty"] .composer.is-sized textarea {
   gap: 8px;
 }
 
+.draft-image-list.is-single {
+  grid-template-columns: 1fr;
+}
+
 .draft-image-list img {
   display: block;
   width: 100%;
@@ -789,6 +793,66 @@ body[data-draft="empty"] .composer.is-sized textarea {
   object-fit: cover;
   border-radius: 12px;
   background: var(--md-sys-color-surface-container);
+  cursor: zoom-in;
+}
+
+.draft-image-list.is-square img {
+  aspect-ratio: 1 / 1;
+}
+
+.image-preview {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.96);
+}
+
+.image-preview[hidden] { display: none; }
+
+.image-preview img {
+  max-width: calc(100vw - 72px);
+  max-height: calc(100vh - 88px);
+  object-fit: contain;
+  border-radius: 8px;
+}
+
+.image-preview-close,
+.image-preview-nav {
+  position: absolute;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+
+.image-preview-close {
+  top: 12px;
+  right: 12px;
+  height: 36px;
+}
+
+.image-preview-nav {
+  top: 50%;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  transform: translateY(-50%);
+  font-size: 28px;
+  line-height: 1;
+}
+
+.image-preview-nav.prev { left: 8px; }
+.image-preview-nav.next { right: 8px; }
+
+.image-preview-meta {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 16px;
+  margin: 0;
+  color: #fff;
+  text-align: center;
+  font-size: 13px;
 }
 
 .draft-media figcaption {

@@ -637,8 +637,16 @@
           <button id="settingsSaveBtn" type="button">保存</button>
         </div>
         <p id="settingsStatus" class="meta">保存后即可在侧栏生成草稿。</p>
-        <p id="appVersion" class="meta">v0.13.0</p>
+        <p id="appVersion" class="meta">v0.13.2</p>
       </section>
+    </div>
+
+    <div id="imagePreview" class="image-preview" hidden role="dialog" aria-modal="true" aria-label="图片预览">
+      <button id="closeImagePreview" class="image-preview-close" type="button" aria-label="关闭预览">关闭</button>
+      <button id="prevImagePreview" class="image-preview-nav prev" type="button" aria-label="上一张">‹</button>
+      <img id="imagePreviewImg" alt="" />
+      <button id="nextImagePreview" class="image-preview-nav next" type="button" aria-label="下一张">›</button>
+      <p id="imagePreviewMeta" class="image-preview-meta"></p>
     </div>
 
     <div id="commandOverlay" class="overlay" hidden>

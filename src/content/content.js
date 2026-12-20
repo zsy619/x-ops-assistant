@@ -3,7 +3,7 @@
   if (isSameLiveSession()) return;
   teardownPreviousSession();
 
-  const CONTENT_REV = "0.13.0";
+  const CONTENT_REV = "0.13.2";
   const TRACK_DEBOUNCE_MS = 400;
   let lastSignature = "";
   let trackTimer = 0;
@@ -625,7 +625,7 @@ function fillBox(box, text) {
   box.dispatchEvent(new InputEvent("input", { bubbles: true }));
 }
 
-async function fillComposer(text, mode = "post") {
+async function fillComposer(text, mode = "post", images = []) {
   const box = mode === "reply" ? await openReplyComposer() : await openPostComposer();
   if (!box) {
     return {
@@ -637,7 +637,68 @@ async function fillComposer(text, mode = "post") {
     };
   }
   fillBox(box, text);
-  return { filled: true, mode, target: mode === "reply" ? "reply" : "post-dialog" };
+  const media = mode === "reply" ? { attached: 0 } : await attachComposerImages(box, images);
+  return {
+    filled: true,
+    mode,
+    target: mode === "reply" ? "reply" : "post-dialog",
+    attached: media.attached || 0,
+    mediaReason: media.reason || "",
+  };
+}
+
+function findMediaInput(box) {
+  const root = box?.closest('[role="dialog"]') || document;
+  return (
+    root.querySelector('input[data-testid="fileInput"]') ||
+    root.querySelector('input[type="file"][accept*="image"]') ||
+    root.querySelector('input[type="file"]')
+  );
+}
+
+function countComposerMedia(box) {
+  const root = box?.closest('[role="dialog"]') || document;
+  return root.querySelectorAll(
+    '[data-testid="attachments"] img, [data-testid="tweetPhoto"], [aria-label="Remove media"], [aria-label="删除媒体"], [aria-label*="移除媒体"], [data-testid="removeMedia"]'
+  ).length;
+}
+
+async function imageToFile(image, index) {
+  const src = String(image?.src || image || "");
+  if (!src) throw new Error("配图地址是空的。");
+  const response = await fetch(src);
+  if (!response.ok) throw new Error("配图读取失败。");
+  const blob = await response.blob();
+  const type = blob.type && blob.type.startsWith("image/") ? blob.type : "image/jpeg";
+  const ext = type.includes("png") ? "png" : type.includes("webp") ? "webp" : type.includes("svg") ? "svg" : "jpg";
+  return new File([blob], `xops-recreate-${index + 1}.${ext}`, { type });
+}
+
+async function attachComposerImages(box, images = []) {
+  const list = (Array.isArray(images) ? images : []).filter((item) => item?.src || typeof item === "string").slice(0, 4);
+  if (!list.length) return { attached: 0 };
+  const input = findMediaInput(box);
+  if (!(input instanceof HTMLInputElement)) {
+    return { attached: 0, reason: "发帖框没有找到图片上传入口。文字已填入，配图请手动添加。" };
+  }
+  const before = countComposerMedia(box);
+  const files = [];
+  for (const [index, image] of list.entries()) files.push(await imageToFile(image, index));
+  const transfer = new DataTransfer();
+  files.forEach((file) => transfer.items.add(file));
+  input.files = transfer.files;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+  const start = Date.now();
+  while (Date.now() - start < 8000) {
+    if (countComposerMedia(box) >= before + files.length) return { attached: files.length };
+    await sleep(150);
+  }
+  const attached = Math.max(0, countComposerMedia(box) - before);
+  return {
+    attached,
+    reason: attached ? "" : "配图没有出现在发帖框里。请确认 X 仍打开着发帖弹窗，或手动添加图片。",
+  };
 }
 
 async function openPostComposer() {
@@ -691,17 +752,24 @@ function findSubmitButton(mode, box) {
   );
 }
 
-async function submitComposer(text, mode = "post") {
-  const filled = await fillComposer(text, mode);
+async function submitComposer(text, mode = "post", images = []) {
+  const filled = await fillComposer(text, mode, images);
   if (!filled.filled) return filled;
+  if (mode !== "reply" && images.length && !filled.attached) {
+    return {
+      ...filled,
+      submitted: false,
+      reason: filled.mediaReason || "文字已填入，但配图没有插入发帖框。请手动添加图片后再发送。",
+    };
+  }
   await sleep(250);
   const box = mode === "reply" ? findReplyComposer() : findPostComposer();
   const button = findSubmitButton(mode, box);
   if (!button || button.getAttribute("aria-disabled") === "true" || button.disabled) {
-    return { filled: true, submitted: false, reason: "已填入输入框，但 X 还不允许发送。请按页面上的推文规则改完后手动发送。" };
+    return { ...filled, submitted: false, reason: "已填入输入框，但 X 还不允许发送。请按页面上的推文规则改完后手动发送。" };
   }
   button.click();
-  return { filled: true, submitted: true, mode };
+  return { ...filled, submitted: true, mode };
 }
 
 function actionRoot() {
@@ -871,9 +939,13 @@ async function handleMessage(message) {
     case "GET_SEARCH_RESULTS":
       return collectSearchResults();
     case "FILL_COMPOSER":
-      return withComposerLock(() => fillComposer(String(message.payload?.text || ""), message.payload?.mode || "post"));
+      return withComposerLock(() =>
+        fillComposer(String(message.payload?.text || ""), message.payload?.mode || "post", message.payload?.images || [])
+      );
     case "SUBMIT_COMPOSER":
-      return withComposerLock(() => submitComposer(String(message.payload?.text || ""), message.payload?.mode || "post"));
+      return withComposerLock(() =>
+        submitComposer(String(message.payload?.text || ""), message.payload?.mode || "post", message.payload?.images || [])
+      );
     case "BOOKMARK_TWEET":
       return bookmarkCurrent();
     case "UNBOOKMARK_TWEET":
@@ -894,7 +966,8 @@ async function handleMessage(message) {
         if (!box) return { opened: false, reason: "没有打开引用撰写框。" };
         const text = String(message.payload?.text || "");
         if (text) fillBox(box, text);
-        return { opened: true, filled: Boolean(text) };
+        const media = await attachComposerImages(box, message.payload?.images || []);
+        return { opened: true, filled: Boolean(text), attached: media.attached || 0, mediaReason: media.reason || "" };
       });
     default:
       throw new Error("未知页面请求");
