@@ -28,6 +28,98 @@ export async function chatCompletion(settings, messages) {
   return result;
 }
 
+export async function generateImage(settings, prompt, count = 1) {
+  assertSettings(settings);
+  const text = String(prompt || "").trim();
+  if (!text) throw new Error("还没有可用于生图的提示词。");
+  const total = Math.min(4, Math.max(1, Number(count) || 1));
+  const baseUrl = normalizeBaseUrl(settings.baseUrl);
+  const images = isMiniMaxBase(baseUrl)
+    ? await generateMiniMaxImage(settings, baseUrl, text, total)
+    : await generateOpenAiImage(settings, baseUrl, text, total);
+  if (!images.length) throw new Error("生图接口没有返回可用图片。");
+  return { images, prompt: text };
+}
+
+async function generateMiniMaxImage(settings, baseUrl, prompt, count) {
+  const response = await fetch(joinUrl(baseUrl, "/image_generation"), {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${settings.apiKey}`,
+    },
+    body: JSON.stringify({
+      model: "image-01",
+      prompt: prompt.slice(0, 1500),
+      aspect_ratio: "16:9",
+      response_format: "base64",
+      n: count,
+      prompt_optimizer: true,
+    }),
+  });
+  const raw = await response.text();
+  if (!response.ok) {
+    throw new Error(`生图接口返回 ${response.status}：${readErrorDetail(raw, response.statusText)}`);
+  }
+  const data = raw ? JSON.parse(raw) : {};
+  if (data?.base_resp && data.base_resp.status_code !== 0) {
+    throw new Error(data.base_resp.status_msg || "生图接口没有成功返回图片。");
+  }
+  const encoded = Array.isArray(data?.data?.image_base64) ? data.data.image_base64 : [];
+  const urls = Array.isArray(data?.data?.image_urls) ? data.data.image_urls : [];
+  const images = [
+    ...encoded.filter(Boolean).map((item) => ({ src: `data:image/jpeg;base64,${item}` })),
+    ...urls.filter(Boolean).map((item) => ({ src: item })),
+  ];
+  if (!images.length) throw new Error("生图接口没有返回可用图片。");
+  return images.slice(0, count);
+}
+
+async function generateOpenAiImage(settings, baseUrl, prompt, count) {
+  const model = /dall-e|gpt-image|image/i.test(settings.model) ? settings.model : "dall-e-3";
+  const batch = /dall-e-3/i.test(model) ? 1 : count;
+  const images = [];
+  while (images.length < count) {
+    const response = await fetch(joinUrl(baseUrl, "/images/generations"), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${settings.apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        prompt: prompt.slice(0, 1500),
+        size: "1792x1024",
+        response_format: "b64_json",
+        n: Math.min(batch, count - images.length),
+      }),
+    });
+    const raw = await response.text();
+    if (!response.ok) {
+      throw new Error(`生图接口返回 ${response.status}：${readErrorDetail(raw, response.statusText)}`);
+    }
+    const data = raw ? JSON.parse(raw) : {};
+    const rows = Array.isArray(data?.data) ? data.data : [];
+    for (const item of rows) {
+      if (item.b64_json) images.push({ src: `data:image/png;base64,${item.b64_json}` });
+      else if (item.url) images.push({ src: item.url });
+    }
+    if (!rows.length) break;
+  }
+  if (!images.length) {
+    throw new Error("当前接口没有返回可用图片。可改用支持生图的服务，或先复制配图提示词。");
+  }
+  return images.slice(0, count);
+}
+
+function isMiniMaxBase(baseUrl) {
+  try {
+    return /minimax/i.test(new URL(baseUrl).hostname);
+  } catch {
+    return false;
+  }
+}
+
 export async function testConnection(settings) {
   const result = await chatCompletion(settings, [
     { role: "system", content: "You are a connection tester. Reply with OK only." },

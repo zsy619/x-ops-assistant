@@ -114,6 +114,10 @@ assert(sidepanel.includes("getRefreshTab"), "refresh reads the X tab currently o
 assert(sidepanel.includes("已读取当前页正文"), "refresh confirms that page text was read");
 const sidepanelCss = readFileSync(new URL("../src/sidepanel/sidepanel.css", import.meta.url), "utf8");
 assert(!sidepanelCss.includes("max-height: 42px"), "current post text is no longer clipped to one line");
+assert(sidepanelCss.includes("min-height: 0"), "side panel scroll region can shrink inside the viewport");
+assert(sidepanelCss.includes("::-webkit-scrollbar"), "side panel shows a visible scrollbar");
+assert(sidepanelCss.includes("overflow-y: scroll"), "side panel keeps the scrollbar visible");
+assert(sidepanelHtml.indexOf('class="scroll"') < sidepanelHtml.indexOf('class="context-strip"'), "current post sits inside the page scroll region");
 assert(manifest.version === "0.13.0", "manifest version matches the reader revision");
 assert(sidepanelHtml.includes('class="metric-row"'), "side panel shows metrics as chips");
 assert(sidepanelHtml.includes('class="segmented"'), "side panel uses segmented controls");
@@ -127,6 +131,13 @@ assert(sidepanelHtml.includes('id="setupBanner"'), "side panel shows an unconfig
 assert(sidepanelHtml.includes('id="foldPreviewBtn"'), "side panel can preview fold lines");
 assert(sidepanelHtml.includes('id="splitLinkBtn"'), "side panel can split links into a first reply draft");
 assert(sidepanelHtml.includes('id="commandOverlay"'), "side panel has a command palette");
+assert(sidepanelHtml.includes('id="composerResize"'), "draft panel can be resized by dragging");
+assert(sidepanel.includes("xops.composerHeight"), "draft panel height is remembered");
+assert(sidepanelCss.includes("ns-resize"), "draft panel resize handle uses a vertical drag cursor");
+assert(sidepanel.includes("fitDraftHeight"), "draft panel grows to fit the generated text");
+assert(sidepanelHtml.includes('id="draftMedia"'), "recreate can show a generated image");
+assert(sidepanelHtml.includes('id="imageCount"'), "recreate can choose how many images to generate");
+assert(sidepanel.includes("selectedImageCount"), "recreate reads the requested image count");
 assert(sidepanel.includes("openCommandPalette"), "side panel opens the command palette");
 assert(engagementSnapshot({ bookmarks: "26", views: "2.1万" }).bookmarkRateLabel !== "暂无查看数", "bookmark rate uses views");
 assert(foldPreview("第一行先写判断。\n第二行补步骤。").mobileLineCount >= 2, "fold preview counts lines");
@@ -146,6 +157,9 @@ assert(observeBaseline({
 const llm = readFileSync(new URL("../src/lib/llm.js", import.meta.url), "utf8");
 assert(llm.includes("stream: true"), "model calls stream until the full answer arrives");
 assert(llm.includes("readSseCompletion"), "model stream is consumed to completion");
+assert(llm.includes("generateImage"), "model helper can generate images");
+assert(llm.includes("/image_generation"), "MiniMax image generation uses the image endpoint");
+assert(llm.includes("n: count"), "image generation can request multiple images");
 const options = readFileSync(new URL("../src/options/options.js", import.meta.url), "utf8");
 assert(!options.includes("innerHTML"), "options page does not assign innerHTML");
 

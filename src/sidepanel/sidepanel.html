@@ -54,6 +54,7 @@
       <button id="setupBannerBtn" class="text-btn" type="button">去设置</button>
     </div>
 
+    <div class="scroll" tabindex="0" aria-label="工作区">
     <section class="context-strip" aria-labelledby="contextMeta">
       <div class="context-top">
         <p id="contextMeta" class="identity">打开 x.com 后读取当前帖</p>
@@ -110,7 +111,6 @@
       </div>
     </section>
 
-    <div class="scroll">
       <section class="pane active" id="pane-post" data-pane="post" role="tabpanel">
         <div class="section-head">
           <div>
@@ -490,7 +490,18 @@
       </section>
     </div>
 
-    <section class="composer" aria-labelledby="draftHeading">
+    <section class="composer" id="composer" aria-labelledby="draftHeading">
+      <button
+        id="composerResize"
+        class="composer-resize"
+        type="button"
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="上下拖拽调整草稿面板高度"
+        aria-valuemin="168"
+        aria-valuemax="640"
+        aria-valuenow="220"
+      ></button>
       <div class="composer-head">
         <h2 id="draftHeading">草稿</h2>
         <span id="modelMeta" class="meta"></span>
@@ -500,6 +511,29 @@
         <span class="sr-only">草稿正文</span>
         <textarea id="output" rows="3" placeholder="生成结果会出现在这里。你可以改完再发送。"></textarea>
       </label>
+      <div class="draft-media-head">
+        <p id="draftImageCount" class="meta">二创配图</p>
+        <label class="inline">
+          <span>张数</span>
+          <select id="imageCount">
+            <option value="1">1 张</option>
+            <option value="2">2 张</option>
+            <option value="3">3 张</option>
+            <option value="4" selected>4 张</option>
+          </select>
+        </label>
+      </div>
+      <figure id="draftMedia" class="draft-media" hidden>
+        <div id="draftImageList" class="draft-image-list"></div>
+        <figcaption>
+          <p id="draftImageAlt" class="meta"></p>
+          <div class="chip-actions">
+            <button id="regenImageBtn" class="outlined" type="button">重配图</button>
+            <button id="downloadImageBtn" class="outlined" type="button">下载全部</button>
+            <button id="copyImageAltBtn" class="outlined" type="button">复制说明</button>
+          </div>
+        </figcaption>
+      </figure>
       <details id="foldPreview" class="fold-preview">
         <summary>折叠预演</summary>
         <p id="foldMeta" class="meta">输入草稿后，这里会估算手机 5 行和桌面 8 行的截断位置。</p>

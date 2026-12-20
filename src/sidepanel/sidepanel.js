@@ -1,5 +1,5 @@
 import { PROVIDER_PRESETS } from "../lib/defaults.js";
-import { chatCompletion } from "../lib/llm.js";
+import { chatCompletion, generateImage } from "../lib/llm.js";
 import { buildMessages } from "../lib/prompts.js";
 import { originFromBaseUrl } from "../lib/storage.js";
 import { buildSearchQuery, parseReplyDrafts, parseSearchKeywords, xWeightedLength } from "../lib/drafts.js";
@@ -274,6 +274,16 @@ const els = {
   commandInput: document.getElementById("commandInput"),
   commandList: document.getElementById("commandList"),
   closeCommand: document.getElementById("closeCommand"),
+  composer: document.getElementById("composer"),
+  composerResize: document.getElementById("composerResize"),
+  draftMedia: document.getElementById("draftMedia"),
+  draftImageList: document.getElementById("draftImageList"),
+  draftImageCount: document.getElementById("draftImageCount"),
+  imageCount: document.getElementById("imageCount"),
+  draftImageAlt: document.getElementById("draftImageAlt"),
+  regenImageBtn: document.getElementById("regenImageBtn"),
+  downloadImageBtn: document.getElementById("downloadImageBtn"),
+  copyImageAltBtn: document.getElementById("copyImageAltBtn"),
 };
 
 let currentContext = null;
@@ -298,6 +308,8 @@ let postLimit = 280;
 let lastSearchResults = [];
 let firstReplyDraft = "";
 let lastPostAt = "";
+let userComposerHeight = 0;
+let draftImageState = null;
 const previewMode = !globalThis.chrome?.runtime?.sendMessage;
 const CHECKLIST_ITEMS = [
   ["read", "读完当前帖和评论"],
@@ -310,6 +322,9 @@ const CHECKLIST_ITEMS = [
 ];
 const THEME_KEY = "xops.theme";
 const PREFS_KEY = "xops.preview.prefs";
+const COMPOSER_HEIGHT_KEY = "xops.composerHeight";
+const COMPOSER_MIN_HEIGHT = 168;
+const COMPOSER_KEEP_ABOVE = 160;
 
 if (previewMode) {
   setStatus("预览模式");
@@ -324,6 +339,8 @@ if (previewMode) {
   updateViewChrome("post");
   loadTheme();
   loadPreviewPrefs();
+  loadComposerHeight();
+  bindComposerResize();
 } else {
   init().catch((error) => setStatus(error.message, "bad"));
 }
@@ -358,6 +375,8 @@ async function init() {
     }
   });
   await loadTheme();
+  await loadComposerHeight();
+  bindComposerResize();
   showVersion();
   await refreshSettings();
   await refreshContext();
@@ -377,6 +396,9 @@ function bindPreview() {
   bindChrome();
   bindWorkspace();
   els.output.addEventListener("input", updateCharCount);
+  els.regenImageBtn?.addEventListener("click", () => runSafe(() => generateDraftImage(els.output.value)));
+  els.downloadImageBtn?.addEventListener("click", downloadDraftImage);
+  els.copyImageAltBtn?.addEventListener("click", () => runSafe(copyDraftImageAlt));
   els.instruction.addEventListener("change", persistWritingPrefs);
   els.language.addEventListener("change", persistWritingPrefs);
   els.tone.addEventListener("change", persistWritingPrefs);
@@ -389,6 +411,9 @@ function bindEvents() {
   bindConfirmDialog();
   bindChrome();
   bindWorkspace();
+  els.regenImageBtn?.addEventListener("click", () => runSafe(() => generateDraftImage(els.output.value)));
+  els.downloadImageBtn?.addEventListener("click", downloadDraftImage);
+  els.copyImageAltBtn?.addEventListener("click", () => runSafe(copyDraftImageAlt));
   els.instruction.addEventListener("change", () => runSafe(persistWritingPrefs));
   els.language.addEventListener("change", () => runSafe(persistWritingPrefs));
   els.tone.addEventListener("change", () => runSafe(persistWritingPrefs));
@@ -609,6 +634,123 @@ async function saveTheme(mode) {
   applyTheme(mode);
   if (previewMode) localStorage.setItem(THEME_KEY, mode);
   else await chrome.storage.local.set({ [THEME_KEY]: mode });
+}
+
+function composerMaxHeight() {
+  return Math.max(COMPOSER_MIN_HEIGHT, window.innerHeight - COMPOSER_KEEP_ABOVE);
+}
+
+function clampComposerHeight(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const height = Number(value);
+  if (!Number.isFinite(height) || height <= 0) return null;
+  return Math.min(composerMaxHeight(), Math.max(COMPOSER_MIN_HEIGHT, Math.round(height)));
+}
+
+function applyComposerHeight(height) {
+  if (!els.composer) return;
+  const next = clampComposerHeight(height);
+  if (!next) {
+    els.composer.classList.remove("is-sized");
+    els.composer.style.removeProperty("--composer-height");
+    return;
+  }
+  els.composer.classList.add("is-sized");
+  els.composer.style.setProperty("--composer-height", `${next}px`);
+  if (els.composerResize) {
+    els.composerResize.setAttribute("aria-valuemin", String(COMPOSER_MIN_HEIGHT));
+    els.composerResize.setAttribute("aria-valuemax", String(composerMaxHeight()));
+    els.composerResize.setAttribute("aria-valuenow", String(next));
+  }
+}
+
+async function loadComposerHeight() {
+  let stored = null;
+  try {
+    stored = previewMode
+      ? localStorage.getItem(COMPOSER_HEIGHT_KEY)
+      : (await chrome.storage.local.get(COMPOSER_HEIGHT_KEY))[COMPOSER_HEIGHT_KEY];
+  } catch {
+    stored = null;
+  }
+    userComposerHeight = clampComposerHeight(stored) || 0;
+    applyComposerHeight(stored);
+    fitDraftHeight();
+}
+
+async function saveComposerHeight(height) {
+  const next = clampComposerHeight(height);
+  if (!next) return;
+  userComposerHeight = next;
+  applyComposerHeight(next);
+  if (previewMode) localStorage.setItem(COMPOSER_HEIGHT_KEY, String(next));
+  else await chrome.storage.local.set({ [COMPOSER_HEIGHT_KEY]: next });
+}
+
+function fitDraftHeight() {
+  if (!els.output || !els.composer) return;
+  const textarea = els.output;
+  els.composer.classList.remove("is-sized");
+  els.composer.style.removeProperty("--composer-height");
+  textarea.style.height = "auto";
+  const minText = textarea.value.trim() ? 72 : 48;
+  textarea.style.height = `${Math.max(minText, textarea.scrollHeight)}px`;
+  const natural = Math.ceil(els.composer.scrollHeight);
+  const next = Math.min(composerMaxHeight(), Math.max(natural, userComposerHeight || 0));
+  if (natural > COMPOSER_MIN_HEIGHT || userComposerHeight) applyComposerHeight(next);
+}
+
+function bindComposerResize() {
+  if (!els.composer || !els.composerResize || els.composerResize.dataset.bound === "1") return;
+  els.composerResize.dataset.bound = "1";
+  let startY = 0;
+  let startHeight = 0;
+  let dragging = false;
+
+  const finishResize = (event) => {
+    if (!dragging) return;
+    dragging = false;
+    if (event && els.composerResize.hasPointerCapture?.(event.pointerId)) {
+      els.composerResize.releasePointerCapture(event.pointerId);
+    }
+    document.body.classList.remove("is-resizing-composer");
+    runSafe(() => saveComposerHeight(els.composer.getBoundingClientRect().height));
+  };
+
+  els.composerResize.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    dragging = true;
+    startY = event.clientY;
+    startHeight = els.composer.getBoundingClientRect().height;
+    try {
+      els.composerResize.setPointerCapture(event.pointerId);
+    } catch {
+      // Synthetic or unsupported pointer capture still resizes through the dragging flag.
+    }
+    document.body.classList.add("is-resizing-composer");
+  });
+  window.addEventListener("pointermove", (event) => {
+    if (!dragging) return;
+    applyComposerHeight(startHeight + (startY - event.clientY));
+  });
+  window.addEventListener("pointerup", finishResize);
+  window.addEventListener("pointercancel", finishResize);
+  els.composerResize.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown" && event.key !== "Home" && event.key !== "End") return;
+    event.preventDefault();
+    const current = els.composer.getBoundingClientRect().height;
+    const next =
+      event.key === "Home"
+        ? COMPOSER_MIN_HEIGHT
+        : event.key === "End"
+          ? composerMaxHeight()
+          : current + (event.key === "ArrowUp" ? 16 : -16);
+    runSafe(() => saveComposerHeight(next));
+  });
+  window.addEventListener("resize", () => {
+    fitDraftHeight();
+  });
 }
 
 function applyTheme(mode) {
@@ -1231,17 +1373,28 @@ async function generate(action) {
       els.output.value = result.text;
       updateCharCount();
       if (["analyze", "digest", "faq", "dissent", "facts", "risk", "check"].includes(action)) switchTab("ops");
+      if (action === "recreate") {
+        try {
+          await generateDraftImage(result.text);
+        } catch (error) {
+          setHint(`草稿已生成，但配图失败：${error.message || error}`, true);
+        }
+      }
     }
     await rememberDraftHistory(action, els.output.value || result.text);
     await logOp(ACTION_LABELS[action] || action, currentContext?.tweetUrl || "");
     els.modelMeta.textContent = result.model || "";
-    setHint(
-      action === "analyze"
-        ? "分析已写入草稿区。"
-        : action === "keywords"
-          ? "已用 AI 生成搜索标签。可多选后组合查询。"
-          : "草稿已生成。确认后再填入或发送。"
-    );
+    if (!(action === "recreate" && els.hint.dataset.locked === "1" && /配图失败/.test(els.hint.textContent || ""))) {
+      setHint(
+        action === "analyze"
+          ? "分析已写入草稿区。"
+          : action === "keywords"
+            ? "已用 AI 生成搜索标签。可多选后组合查询。"
+            : action === "recreate"
+              ? "二创草稿和配图已生成。确认后再填入或发送，配图需手动附上。"
+              : "草稿已生成。确认后再填入或发送。"
+      );
+    }
     await refreshSettings();
   } catch (error) {
     els.modelMeta.textContent = "";
@@ -1277,7 +1430,7 @@ function applyPreviewGenerate(action) {
     post: "侧栏里先跟踪当前帖，再决定要不要下场评论。",
     check: "可以发。建议补一个具体动作，避免只重复原帖观点。",
     analyze: "这条帖在讲工作流：先读现场，再决定互动。评论区已经在补充方法，回复时应避免复读。",
-    recreate: "把「先看再回」做成固定动作：打开帖子、扫评论、生成草稿、确认后发送。",
+    recreate: "判断这条消息，别先看口号，先看证据链。\n\n目前流传的是微信群截图，且有评论指出原图不完整。群聊里关于 JEPA、论文名和参数吊打的说法，都只能算待证。",
     translate: "Bring the ops action back to the current post: read comments first, then decide what to reply, rewrite, or bookmark.",
     hook: "先看评论，再决定回不回。\n同类帖不是刷出来的，是搜出来的。",
     headlines: "运营动作要收回当前帖。\n先读现场，再决定下场。",
@@ -1291,6 +1444,7 @@ function applyPreviewGenerate(action) {
   };
   els.output.value = samples[action] || samples.rewrite;
   updateCharCount();
+  if (action === "recreate") renderDraftImages(previewDraftImages(els.output.value));
   els.modelMeta.textContent = "预览";
   if (["analyze", "digest", "faq", "dissent", "facts", "risk", "check"].includes(action)) switchTab("ops");
   setHint(["analyze", "digest", "faq", "dissent", "facts", "risk"].includes(action) ? "分析结果已写入草稿区。" : "草稿已生成。确认后再填入或发送。");
@@ -1766,6 +1920,107 @@ async function generateWithModel(payload) {
   return chatCompletion(settings, messages);
 }
 
+async function generateDraftImage(draft) {
+  const text = String(draft || "").trim();
+  if (!text) throw new Error("请先生成或填写二创草稿，再配图。");
+  if (previewMode) {
+    renderDraftImages(previewDraftImages(text));
+    setHint("预览模式已放入示意配图。");
+    return;
+  }
+  setBusy(true, "正在生成配图…");
+  try {
+    const settings = await send("GET_SETTINGS");
+    const count = selectedImageCount();
+    const promptResult = await generateWithModel({
+      action: "imagePrompt",
+      context: { ...buildGenerationContext("recreate"), selection: text },
+      instruction: els.instruction.value.trim(),
+    });
+    const altResult = await generateWithModel({
+      action: "imageAlt",
+      context: { ...buildGenerationContext("recreate"), selection: text },
+      instruction: promptResult.text,
+    });
+    const result = await generateImage(settings, promptResult.text, count);
+    const alt = altResult.text.trim() || "二创配图";
+    renderDraftImages({
+      images: result.images.map((item, index) => ({
+        src: item.src,
+        alt: `${alt}（${index + 1}/${result.images.length}）`,
+      })),
+      alt,
+      prompt: promptResult.text.trim(),
+    });
+    setHint(`已生成 ${result.images.length} 张二创配图。下载后可在发帖时手动附上，插件不会自动上传。`);
+  } finally {
+    setBusy(false);
+  }
+}
+
+function selectedImageCount() {
+  return Math.min(4, Math.max(1, Number(els.imageCount?.value) || 4));
+}
+
+function previewDraftImages(text) {
+  const label = String(text || "二创配图").slice(0, 18).replace(/[<>&]/g, "");
+  const count = selectedImageCount();
+  const colors = ["#d3e3fd", "#c2e7ff", "#e1e3e1", "#f0f4f9"];
+  return {
+    alt: `二创配图示意：${label}`,
+    prompt: label,
+    images: Array.from({ length: count }, (_, index) => {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><rect width="1280" height="720" fill="${colors[index % colors.length]}"/><text x="64" y="360" fill="#041e49" font-size="42" font-family="sans-serif">${label} ${index + 1}</text></svg>`;
+      return {
+        src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+        alt: `二创配图示意 ${index + 1}：${label}`,
+      };
+    }),
+  };
+}
+
+function renderDraftImages(state) {
+  draftImageState = state;
+  if (!els.draftMedia || !els.draftImageList) return;
+  const images = state?.images || [];
+  if (!images.length) {
+    els.draftMedia.hidden = true;
+    els.draftImageList.replaceChildren();
+    return;
+  }
+  els.draftMedia.hidden = false;
+  els.draftImageList.replaceChildren(
+    ...images.map((item) => {
+      const image = document.createElement("img");
+      image.src = item.src;
+      image.alt = item.alt || state.alt || "二创配图";
+      return image;
+    })
+  );
+  if (els.draftImageCount) els.draftImageCount.textContent = `配图 ${images.length} 张`;
+  if (els.draftImageAlt) els.draftImageAlt.textContent = state.alt || "";
+  fitDraftHeight();
+}
+
+function downloadDraftImage() {
+  const images = draftImageState?.images || [];
+  if (!images.length) return setHint("还没有可下载的配图。", true);
+  images.forEach((item, index) => {
+    const link = document.createElement("a");
+    link.href = item.src;
+    link.download = `xops-recreate-${index + 1}.jpg`;
+    link.click();
+  });
+  setHint(`已开始下载 ${images.length} 张配图。发帖时请手动附上，并补替代文本。`);
+}
+
+async function copyDraftImageAlt() {
+  const alt = draftImageState?.alt || "";
+  if (!alt) return setHint("还没有配图说明。", true);
+  await navigator.clipboard.writeText(alt);
+  setHint("已复制配图说明。");
+}
+
 function isXUrl(url) {
   return /^https:\/\/(x|twitter)\.com\//.test(url || "");
 }
@@ -1891,6 +2146,7 @@ function updateCharCount() {
   }
   renderFoldPreview(text);
   document.body.dataset.draft = text ? "filled" : "empty";
+  fitDraftHeight();
   const empty = !text;
   [els.copyBtn, els.fillReplyBtn, els.fillPostBtn, els.saveBtn, els.sendReplyBtn, els.sendPostBtn].forEach((button) => {
     if (button) button.disabled = empty || busy;
