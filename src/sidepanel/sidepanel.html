@@ -55,7 +55,9 @@
           <button id="likeBtn" class="outlined" type="button">喜欢</button>
           <button id="repostBtn" class="outlined" type="button">转发</button>
           <button id="quoteFillBtn" class="outlined" type="button">引用</button>
+          <button id="quoteSendBtn" class="outlined" type="button">发送引用</button>
           <button id="copyProfileBtn" class="outlined" type="button">主页链接</button>
+          <button id="openRepostSourceBtn" class="outlined" type="button">转帖来源</button>
         </div>
       </details>
       <p id="engageMeta" class="metrics"></p>
@@ -132,9 +134,11 @@
             <option value="likes">按喜欢</option>
             <option value="length">按长度</option>
             <option value="time">按时间</option>
+            <option value="author">只看原帖作者</option>
           </select>
         </div>
         <div class="actions">
+          <button id="mentionScanBtn" class="tonal" type="button">提及分类</button>
           <button class="tonal" data-action="digest" type="button">评论摘要</button>
           <button class="tonal" data-action="faq" type="button">提取 FAQ</button>
           <button class="tonal" data-action="dissent" type="button">反对意见</button>
@@ -170,6 +174,34 @@
           <button id="authorSearchBtn" class="outlined" type="button">只搜作者</button>
         </div>
         <div class="search-row">
+          <button id="ownSearchBtn" class="outlined" type="button">自己的帖</button>
+          <button id="questionSearchBtn" class="outlined" type="button">提问帖</button>
+          <button id="cashSearchBtn" class="outlined" type="button">现金标签</button>
+          <button id="competitorSearchBtn" class="outlined" type="button">竞品账号</button>
+          <button id="spacesSearchBtn" class="outlined" type="button">Spaces</button>
+        </div>
+        <div class="search-row">
+          <input id="minRetweetsInput" type="number" min="0" placeholder="最少转发" />
+          <input id="minRepliesInput" type="number" min="0" placeholder="最少回复" />
+        </div>
+        <div class="search-row">
+          <input id="withinTimeInput" type="text" placeholder="最近时段，如 7d" />
+          <input id="urlHostInput" type="text" placeholder="域名，如 github.com" />
+        </div>
+        <div class="search-row">
+          <input id="mentionInput" type="text" placeholder="提及账号 @handle" />
+          <input id="toHandleInput" type="text" placeholder="回复对象 @handle" />
+        </div>
+        <div class="search-row">
+          <input id="listInput" type="text" placeholder="列表 id 或 owner/slug" />
+        </div>
+        <div class="search-row">
+          <label class="inline"><input id="verifiedInput" type="checkbox" /> 认证账号</label>
+          <label class="inline"><input id="followsInput" type="checkbox" /> 仅关注的人</label>
+          <label class="inline"><input id="engagementInput" type="checkbox" /> 有互动</label>
+          <label class="inline"><input id="safeInput" type="checkbox" /> 排除敏感</label>
+        </div>
+        <div class="search-row">
           <input id="langInput" type="text" placeholder="语言 lang，如 zh" />
           <input id="minFavesInput" type="number" min="0" placeholder="最少喜欢" />
         </div>
@@ -187,8 +219,10 @@
             <option value="">媒体不限</option>
             <option value="images">只要图片</option>
             <option value="videos">只要视频</option>
+            <option value="gifs">只要 GIF</option>
             <option value="links">只要链接</option>
             <option value="quotes">只要引用</option>
+            <option value="spaces">只要 Spaces</option>
           </select>
         </div>
         <div class="search-row">
@@ -207,8 +241,20 @@
           <h2>已收藏</h2>
           <button id="reloadBookmarks" class="text-btn" type="button">刷新</button>
         </div>
-        <div id="bookmarkList" class="list"></div>
         <input id="bookmarkFilter" type="search" placeholder="搜索收藏" />
+        <select id="bookmarkStatusFilter">
+          <option value="">全部状态</option>
+          <option value="待回复">待回复</option>
+          <option value="待二创">待二创</option>
+          <option value="已处理">已处理</option>
+        </select>
+        <div class="search-row">
+          <button id="bookmarkTopicBtn" class="outlined" type="button">从收藏生成选题</button>
+          <button id="bookmarkSentenceBtn" class="outlined" type="button">提取可复用句子</button>
+          <button id="bookmarkSignalBtn" class="outlined" type="button">高收藏选题</button>
+          <button id="cleanBookmarkBtn" class="outlined" type="button">清理失效链接</button>
+        </div>
+        <div id="bookmarkList" class="list"></div>
         <div class="section-head library-head">
           <h2>素材库</h2>
           <button id="reloadLibrary" class="text-btn" type="button">刷新</button>
@@ -241,8 +287,19 @@
           <button id="watchBtn" class="tonal" type="button">记下现场</button>
           <button id="extractBtn" class="tonal" type="button">提取实体</button>
           <button id="lengthAdviceBtn" class="tonal" type="button">长度建议</button>
+          <button id="normalizeThreadBtn" class="tonal" type="button">规范线程编号</button>
+          <button id="utmBtn" class="tonal" type="button">补 UTM</button>
+          <button id="safetyScanBtn" class="tonal" type="button">安全扫描</button>
+          <button id="mediaCheckBtn" class="tonal" type="button">媒体检查</button>
+          <button id="shareBtn" class="tonal" type="button">互动占比</button>
+          <button id="metricNoteBtn" class="tonal" type="button">指标说明</button>
+          <button id="baselineBtn" class="tonal" type="button">观察基线</button>
           <button id="exportWatchBtn" class="tonal" type="button">导出观察</button>
+          <button id="exportAnalysisBtn" class="tonal" type="button">导出分析</button>
+          <button id="homePostsBtn" class="tonal" type="button">可见帖</button>
+          <button id="mentionQueueBtn" class="tonal" type="button">提及入清单</button>
         </div>
+        <div id="visiblePostList" class="list"></div>
         <div class="section-head library-head">
           <h2>打开 X 页面</h2>
         </div>
@@ -253,6 +310,16 @@
           <button class="outlined" data-surface="analytics" type="button">分析</button>
           <button class="outlined" data-surface="explore" type="button">探索</button>
           <button class="outlined" data-surface="grok" type="button">Grok</button>
+          <button class="outlined" data-surface="home" type="button">首页</button>
+          <button class="outlined" data-surface="premium" type="button">Premium</button>
+          <button class="outlined" data-surface="privacy" type="button">隐私</button>
+          <button class="outlined" data-surface="security" type="button">安全</button>
+          <button class="outlined" data-surface="notifications" type="button">通知</button>
+          <button class="outlined" data-surface="trends" type="button">趋势</button>
+          <button class="outlined" data-surface="messagesSettings" type="button">消息设置</button>
+          <button class="outlined" data-surface="notificationSettings" type="button">通知设置</button>
+          <button class="outlined" data-surface="creatorStudio" type="button">创作者</button>
+          <button class="outlined" data-surface="monetization" type="button">收益说明</button>
         </div>
         <div id="opsInsight" class="list"></div>
         <div class="section-head library-head">

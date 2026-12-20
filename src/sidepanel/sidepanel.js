@@ -8,15 +8,30 @@ import {
   PAGE_KIND_LABEL,
   X_SURFACES,
   authorProfileUrl,
+  bookmarkTopics,
   buildSearchQueryWithOps,
+  buildUtmUrl,
+  classifyMention,
   conversationSearchQuery,
   draftLengthAdvice,
   engagementSnapshot,
   extractEntities,
   filterReplies,
+  grokVerifyNotes,
+  highBookmarkSignals,
+  invalidBookmarkUrls,
   localPublishCheck,
+  mediaAdvice,
+  moneyScan,
+  normalizeThreadNumbers,
+  observeBaseline,
   overlapRatio,
+  premiumNotes,
+  publicMetricNotes,
   quoteSearchQuery,
+  reusableSentences,
+  safetyScan,
+  shareLabel,
   sortReplies,
   splitThread,
   watchDiff,
@@ -169,6 +184,44 @@ const els = {
   copyProfileBtn: document.getElementById("copyProfileBtn"),
   langInput: document.getElementById("langInput"),
   minFavesInput: document.getElementById("minFavesInput"),
+  minRetweetsInput: document.getElementById("minRetweetsInput"),
+  minRepliesInput: document.getElementById("minRepliesInput"),
+  withinTimeInput: document.getElementById("withinTimeInput"),
+  urlHostInput: document.getElementById("urlHostInput"),
+  mentionInput: document.getElementById("mentionInput"),
+  toHandleInput: document.getElementById("toHandleInput"),
+  listInput: document.getElementById("listInput"),
+  verifiedInput: document.getElementById("verifiedInput"),
+  followsInput: document.getElementById("followsInput"),
+  engagementInput: document.getElementById("engagementInput"),
+  safeInput: document.getElementById("safeInput"),
+  ownSearchBtn: document.getElementById("ownSearchBtn"),
+  questionSearchBtn: document.getElementById("questionSearchBtn"),
+  mentionScanBtn: document.getElementById("mentionScanBtn"),
+  bookmarkStatusFilter: document.getElementById("bookmarkStatusFilter"),
+  bookmarkTopicBtn: document.getElementById("bookmarkTopicBtn"),
+  bookmarkSentenceBtn: document.getElementById("bookmarkSentenceBtn"),
+  normalizeThreadBtn: document.getElementById("normalizeThreadBtn"),
+  shareBtn: document.getElementById("shareBtn"),
+  metricNoteBtn: document.getElementById("metricNoteBtn"),
+  utmBtn: document.getElementById("utmBtn"),
+  quoteSendBtn: document.getElementById("quoteSendBtn"),
+  openRepostSourceBtn: document.getElementById("openRepostSourceBtn"),
+  cashSearchBtn: document.getElementById("cashSearchBtn"),
+  competitorSearchBtn: document.getElementById("competitorSearchBtn"),
+  spacesSearchBtn: document.getElementById("spacesSearchBtn"),
+  bookmarkSignalBtn: document.getElementById("bookmarkSignalBtn"),
+  cleanBookmarkBtn: document.getElementById("cleanBookmarkBtn"),
+  baselineBtn: document.getElementById("baselineBtn"),
+  mediaCheckBtn: document.getElementById("mediaCheckBtn"),
+  safetyScanBtn: document.getElementById("safetyScanBtn"),
+  exportAnalysisBtn: document.getElementById("exportAnalysisBtn"),
+  homePostsBtn: document.getElementById("homePostsBtn"),
+  mentionQueueBtn: document.getElementById("mentionQueueBtn"),
+  visiblePostList: document.getElementById("visiblePostList"),
+  setupBanner: document.getElementById("setupBanner"),
+  setupBannerBtn: document.getElementById("setupBannerBtn"),
+  snackbar: document.getElementById("snackbar"),
   sinceInput: document.getElementById("sinceInput"),
   untilInput: document.getElementById("untilInput"),
   replyFilterSearch: document.getElementById("replyFilterSearch"),
@@ -213,12 +266,14 @@ const CHECKLIST_ITEMS = [
   ["draft", "写出并本地检查草稿"],
   ["search", "搜过同类帖"],
   ["save", "把可用句子入库"],
+  ["mentions", "处理待回复提及"],
 ];
 const THEME_KEY = "xops.theme";
 const PREFS_KEY = "xops.preview.prefs";
 
 if (previewMode) {
   setStatus("预览模式");
+  if (els.setupBanner) els.setupBanner.hidden = true;
   bindPreview();
   applyContext(PREVIEW_CONTEXT);
   renderKeywords([]);
@@ -358,6 +413,8 @@ function bindWorkspace() {
   els.likeBtn?.addEventListener("click", () => runSafe(() => engageCurrent("like")));
   els.repostBtn?.addEventListener("click", () => runSafe(() => engageCurrent("repost")));
   els.quoteFillBtn?.addEventListener("click", () => runSafe(fillQuote));
+  els.quoteSendBtn?.addEventListener("click", () => runSafe(sendQuote));
+  els.openRepostSourceBtn?.addEventListener("click", () => runSafe(openRepostSource));
   els.copyProfileBtn?.addEventListener("click", () => runSafe(copyProfileLink));
   els.replyFilter?.addEventListener("input", () => {
     replyFilterText = els.replyFilter.value;
@@ -368,6 +425,28 @@ function bindWorkspace() {
     renderReplies(currentContext?.replies || []);
   });
   els.authorSearchBtn?.addEventListener("click", () => runSafe(searchAuthorPosts));
+  els.ownSearchBtn?.addEventListener("click", () => runSafe(searchOwnPosts));
+  els.questionSearchBtn?.addEventListener("click", () => runSafe(searchQuestionPosts));
+  els.cashSearchBtn?.addEventListener("click", () => runSafe(searchCashTag));
+  els.competitorSearchBtn?.addEventListener("click", () => runSafe(searchCompetitor));
+  els.spacesSearchBtn?.addEventListener("click", () => runSafe(searchSpaces));
+  els.bookmarkSignalBtn?.addEventListener("click", () => runSafe(showBookmarkSignals));
+  els.cleanBookmarkBtn?.addEventListener("click", () => runSafe(cleanInvalidBookmarks));
+  els.baselineBtn?.addEventListener("click", () => runSafe(showBaseline));
+  els.mediaCheckBtn?.addEventListener("click", showMediaCheck);
+  els.safetyScanBtn?.addEventListener("click", showSafetyScan);
+  els.exportAnalysisBtn?.addEventListener("click", () => runSafe(exportAnalysis));
+  els.homePostsBtn?.addEventListener("click", showVisiblePosts);
+  els.mentionQueueBtn?.addEventListener("click", () => runSafe(queueMentions));
+  els.mentionScanBtn?.addEventListener("click", scanMentions);
+  els.bookmarkStatusFilter?.addEventListener("change", () => runSafe(renderBookmarks));
+  els.bookmarkTopicBtn?.addEventListener("click", () => runSafe(showBookmarkTopics));
+  els.bookmarkSentenceBtn?.addEventListener("click", () => runSafe(showBookmarkSentences));
+  els.normalizeThreadBtn?.addEventListener("click", normalizeDraftThread);
+  els.shareBtn?.addEventListener("click", showEngagementShares);
+  els.metricNoteBtn?.addEventListener("click", showMetricNotes);
+  els.utmBtn?.addEventListener("click", applyUtmToDraft);
+  els.setupBannerBtn?.addEventListener("click", () => runSafe(openSettingsDialog));
   els.saveSearchBtn?.addEventListener("click", () => runSafe(saveCurrentSearch));
   els.quoteSearchBtn?.addEventListener("click", () => runSafe(searchQuoteDiscussion));
   els.conversationSearchBtn?.addEventListener("click", () => runSafe(searchConversation));
@@ -402,6 +481,23 @@ function bindWorkspace() {
   els.featureFilter?.addEventListener("input", renderFeatureCatalog);
   els.featureDomain?.addEventListener("change", renderFeatureCatalog);
   els.featureStatus?.addEventListener("change", renderFeatureCatalog);
+  els.tabBar?.addEventListener("keydown", (event) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    const tabs = [...els.tabBar.querySelectorAll("button[data-tab]")];
+    const index = tabs.indexOf(document.activeElement);
+    if (index < 0) return;
+    event.preventDefault();
+    const next =
+      event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+    tabs[next].focus();
+    tabs[next].click();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      if (!els.confirmOverlay.hidden) finishConfirm(false);
+      else if (!els.settingsOverlay.hidden) els.settingsOverlay.hidden = true;
+    }
+  });
   document.addEventListener("keydown", (event) => {
     if (!(event.metaKey || event.ctrlKey)) return;
     if (event.key === "Enter") {
@@ -453,7 +549,7 @@ function applyTheme(mode) {
 }
 
 function showVersion() {
-  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.10.0";
+  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.10.2";
   if (els.appVersion) els.appVersion.textContent = `v${version}`;
 }
 
@@ -485,6 +581,8 @@ function bindConfirmDialog() {
   els.confirmOverlay.addEventListener("click", (event) => {
     if (event.target === els.confirmOverlay) finishConfirm(false);
   });
+  els.confirmOverlay.addEventListener("keydown", (event) => trapDialogFocus(els.confirmOverlay, event));
+  els.settingsOverlay.addEventListener("keydown", (event) => trapDialogFocus(els.settingsOverlay, event));
 }
 
 function confirmAction(title, body) {
@@ -502,6 +600,21 @@ function finishConfirm(ok) {
   const resolve = confirmResolver;
   confirmResolver = null;
   resolve?.(ok);
+}
+
+function trapDialogFocus(overlay, event) {
+  if (event.key !== "Tab" || overlay.hidden) return;
+  const nodes = [...overlay.querySelectorAll("button, input, select, textarea, summary")].filter((node) => !node.disabled);
+  if (!nodes.length) return;
+  const first = nodes[0];
+  const last = nodes[nodes.length - 1];
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
 }
 
 function fillSettingsProviders() {
@@ -659,9 +772,11 @@ async function refreshSettings() {
   if (typeof settings.instruction === "string") els.instruction.value = settings.instruction;
   if (!settings.apiKey || !settings.baseUrl || !settings.model) {
     setStatus("未配置模型", "bad");
+    if (els.setupBanner) els.setupBanner.hidden = false;
     return settings;
   }
   setStatus(settings.model, "ok");
+  if (els.setupBanner) els.setupBanner.hidden = true;
   return settings;
 }
 
@@ -738,6 +853,7 @@ function applyContext(context) {
   currentContext = context || {};
   renderContext(currentContext);
   renderReplies(currentContext.replies || []);
+  renderVisiblePosts(currentContext.visiblePosts || []);
   const nextKey = makeKeywordCacheKey(currentContext);
   if (nextKey !== keywordCacheKey) {
     aiKeywords = [];
@@ -767,16 +883,14 @@ function renderContext(context) {
   els.contextMeta.textContent = bits.join(" · ") || "已读取当前页";
   els.contextMeta.title = context.tweetUrl || context.url || "";
   const metrics = context.metrics || {};
-  els.metrics.textContent = context.tweetText
-    ? `回复 ${metrics.replies || 0} · 转发 ${metrics.reposts || 0} · 喜欢 ${metrics.likes || 0}${metrics.views ? ` · 查看 ${metrics.views}` : ""}${metrics.quotes ? ` · 引用 ${metrics.quotes}` : ""}${metrics.bookmarks ? ` · 收藏 ${metrics.bookmarks}` : ""}`
-    : "";
+  renderMetricChips(context.tweetText ? metrics : null);
   els.bookmarkBtn.textContent = context.bookmarked ? "已收藏" : "收藏";
   if (els.likeBtn) els.likeBtn.textContent = context.liked ? "已喜欢" : "喜欢";
   if (els.repostBtn) els.repostBtn.textContent = context.reposted ? "已转发" : "转发";
   const snap = engagementSnapshot(context.metrics || {});
   if (els.engageMeta) {
     els.engageMeta.textContent = context.tweetText
-      ? `互动 ${snap.interactions} · 互动率 ${snap.rateLabel}${context.mediaCount ? ` · 媒体 ${context.mediaCount}` : ""}`
+      ? `互动 ${snap.interactions} · 互动率 ${snap.rateLabel} · 回复 ${shareLabel(snap.replies, snap.interactions)} · 转发 ${shareLabel(snap.reposts, snap.interactions)} · 喜欢 ${shareLabel(snap.likes, snap.interactions)}${context.mediaCount ? ` · 媒体 ${context.mediaCount}` : ""}${context.mediaKinds?.includes("gif") ? " · GIF" : ""}${context.cardTitle ? ` · 卡片 ${context.cardTitle}` : ""}`
       : "";
   }
   if (els.watchMeta) {
@@ -798,6 +912,12 @@ function renderContext(context) {
     context.communityNote ? `社区笔记：${context.communityNote}` : "",
     context.mediaAlt?.length ? `替代文本：${context.mediaAlt.join("；")}` : "",
     context.promoted ? "这是推广帖。" : "",
+    context.socialContext ? `转帖来源：${context.socialContext}` : "",
+    context.timelineTab ? `时间线：${context.timelineTab}` : "",
+    context.notificationKind ? `通知类型：${context.notificationKind}` : "",
+    context.sensitive ? "当前帖有敏感媒体遮罩。" : "",
+    context.cardDesc ? `卡片描述：${context.cardDesc}` : "",
+    context.chatShell ? `当前是 ${context.chatShell} 页面，侧栏不读取私信正文。` : "",
     !context.tweetText && context.pageText ? `页面摘录：\n${context.pageText}` : "",
   ]
     .filter(Boolean)
@@ -811,8 +931,68 @@ function signed(value) {
   return `${number >= 0 ? "+" : ""}${number}`;
 }
 
+function renderMetricChips(metrics) {
+  if (!els.metrics) return;
+  if (!metrics) {
+    els.metrics.replaceChildren();
+    return;
+  }
+  const items = [
+    ["回复", metrics.replies || 0],
+    ["转发", metrics.reposts || 0],
+    ["喜欢", metrics.likes || 0],
+    metrics.views ? ["查看", metrics.views] : null,
+    metrics.quotes ? ["引用", metrics.quotes] : null,
+    metrics.bookmarks ? ["收藏", metrics.bookmarks] : null,
+  ].filter(Boolean);
+  els.metrics.replaceChildren(
+    ...items.map(([label, value]) => {
+      const chip = document.createElement("span");
+      chip.className = "metric-chip";
+      chip.textContent = `${label} ${value}`;
+      return chip;
+    })
+  );
+}
+
+function renderVisiblePosts(posts) {
+  if (!els.visiblePostList) return;
+  if (!posts.length) {
+    els.visiblePostList.replaceChildren();
+    return;
+  }
+  els.visiblePostList.replaceChildren(
+    ...posts.slice(0, 8).map((item) => {
+      const article = document.createElement("article");
+      article.append(
+        textEl("p", `${item.author || "帖子"}${item.socialContext ? ` · ${item.socialContext}` : ""}`, "who"),
+        textEl("p", item.text),
+        actionRow([
+          makeButton("打开", "outlined", () => runSafe(() => openUrl(item.url))),
+          makeButton("用作材料", "outlined", () => {
+            els.output.value = item.text;
+            updateCharCount();
+            setHint("已把这条可见帖放进草稿。");
+          }),
+          makeButton("复制链接", "outlined", () =>
+            runSafe(async () => {
+              if (!item.url) return setHint("这条帖没有链接。", true);
+              await navigator.clipboard.writeText(item.url);
+              setHint("已复制帖子链接。");
+            })
+          ),
+        ])
+      );
+      return article;
+    })
+  );
+}
+
 function renderReplies(replies) {
-  const visible = sortReplies(filterReplies(replies, replyFilterText), replySortMode);
+  const source = replySortMode === "author"
+    ? (replies || []).filter((item) => item.authorReplied || item.replyToAuthor)
+    : replies;
+  const visible = sortReplies(filterReplies(source, replyFilterText), replySortMode === "author" ? "default" : replySortMode);
   els.replyCount.textContent = `${visible.length} / ${replies.length} 条`;
   if (!replies.length) {
     els.replyList.replaceChildren(metaText("还没有读到评论。打开一条帖子详情后会自动跟踪。"));
@@ -826,7 +1006,7 @@ function renderReplies(replies) {
     ...visible.map((item, index) => {
       const article = document.createElement("article");
       article.append(
-        textEl("p", item.author || item.handle || "评论", "who"),
+        textEl("p", `${item.author || item.handle || "评论"}${item.authorReplied ? " · 作者已回复" : ""}${item.nested ? " · 楼中楼" : ""}`, "who"),
         textEl("p", item.text),
         actionRow([
           makeButton("用作回复材料", "outlined", () => {
@@ -1099,6 +1279,17 @@ async function searchSimilar() {
     since: els.sinceInput?.value || "",
     until: els.untilInput?.value || "",
     minFaves: els.minFavesInput?.value || "",
+    minRetweets: els.minRetweetsInput?.value || "",
+    minReplies: els.minRepliesInput?.value || "",
+    withinTime: els.withinTimeInput?.value.trim() || "",
+    urlHost: els.urlHostInput?.value.trim() || "",
+    mention: els.mentionInput?.value.trim() || "",
+    toHandle: els.toHandleInput?.value.trim() || "",
+    list: els.listInput?.value.trim() || "",
+    verified: Boolean(els.verifiedInput?.checked),
+    follows: Boolean(els.followsInput?.checked),
+    hasEngagement: Boolean(els.engagementInput?.checked),
+    safe: Boolean(els.safeInput?.checked),
     replies: els.replyFilterSearch?.value || "",
     media: els.mediaFilterSearch?.value || "",
   });
@@ -1329,12 +1520,19 @@ async function renderBookmarks() {
   const items = previewMode
     ? [{ id: "preview", author: "示例作者 @builder", tweetText: PREVIEW_CONTEXT.tweetText, tweetUrl: PREVIEW_CONTEXT.url }]
     : await send("GET_BOOKMARKS");
-  const visible = items.filter((item) =>
-    `${item.author || ""} ${item.tweetText || ""}`.toLowerCase().includes(bookmarkFilterText.trim().toLowerCase())
-  );
+  const statusFilter = els.bookmarkStatusFilter?.value || "";
+  const visible = items.filter((item) => {
+    const haystack = `${item.author || ""} ${item.tweetText || ""} ${item.note || ""} ${item.tag || ""} ${item.status || ""}`.toLowerCase();
+    if (bookmarkFilterText.trim() && !haystack.includes(bookmarkFilterText.trim().toLowerCase())) return false;
+    if (statusFilter && item.status !== statusFilter) return false;
+    return true;
+  });
   if (!items.length) {
     els.bookmarkList.replaceChildren(metaText("还没有收藏。打开当前帖后可点「收藏」。"));
     return;
+  }
+  if (items.length >= 180) {
+    setHint(`本地收藏已有 ${items.length} 条，接近 200 条上限。`);
   }
   if (!visible.length) {
     els.bookmarkList.replaceChildren(metaText("没有符合筛选条件的收藏。"));
@@ -1343,11 +1541,56 @@ async function renderBookmarks() {
   els.bookmarkList.replaceChildren(
     ...visible.map((item) => {
       const article = document.createElement("article");
+      const note = document.createElement("input");
+      note.type = "text";
+      note.placeholder = "备注";
+      note.value = item.note || "";
+      const tag = document.createElement("input");
+      tag.type = "text";
+      tag.placeholder = "标签";
+      tag.value = item.tag || "";
+      const status = document.createElement("select");
+      for (const value of ["", "待回复", "待二创", "已处理"]) {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = value || "未标记";
+        status.append(option);
+      }
+      status.value = item.status || "";
+      const saveMeta = () =>
+        runSafe(async () => {
+          if (previewMode) return;
+          await send("UPDATE_BOOKMARK", { id: item.id, patch: { note: note.value.trim(), tag: tag.value.trim(), status: status.value } });
+          setHint("已保存收藏备注。");
+        });
+      note.addEventListener("change", saveMeta);
+      tag.addEventListener("change", saveMeta);
+      status.addEventListener("change", saveMeta);
       article.append(
-        textEl("p", item.author || "已收藏", "who"),
+        textEl("p", `${item.author || "已收藏"}${item.status ? ` · ${item.status}` : ""}`, "who"),
         textEl("p", item.tweetText || ""),
+        note,
+        tag,
+        status,
         actionRow([
           makeButton("打开", "outlined", () => runSafe(() => openUrl(item.tweetUrl))),
+          makeButton("对照", "outlined", () => {
+            els.instruction.value = `对照这条收藏：${item.tweetText || ""}`;
+            setHint("已把收藏写入补充要求，可继续改写或分析。");
+          }),
+          makeButton("入库", "outlined", () =>
+            runSafe(async () => {
+              if (previewMode) return;
+              await send("SAVE_LIBRARY_ITEM", {
+                text: item.tweetText || "",
+                url: item.tweetUrl || "",
+                author: item.author || "",
+                tag: item.tag || "收藏",
+                source: "bookmark",
+              });
+              setHint("已把收藏转入素材库。");
+            })
+          ),
           makeButton("移除", "outlined", () =>
             runSafe(async () => {
               if (previewMode) return;
@@ -1589,6 +1832,15 @@ function setHint(text, isError = false) {
   els.hint.textContent = text;
   els.hint.dataset.locked = "1";
   els.hint.style.color = isError ? "var(--bad)" : "";
+  if (els.snackbar) {
+    els.snackbar.hidden = false;
+    els.snackbar.textContent = text;
+    els.snackbar.dataset.kind = isError ? "bad" : "ok";
+    clearTimeout(setHint.timer);
+    setHint.timer = setTimeout(() => {
+      els.snackbar.hidden = true;
+    }, 3200);
+  }
 }
 
 function rememberDraft() {
@@ -1711,6 +1963,84 @@ async function searchAuthorPosts() {
   });
   searchInputManual = true;
   await searchSimilar();
+}
+
+async function searchOwnPosts() {
+  els.searchInput.value = buildSearchQueryWithOps({
+    base: currentSearchQuery() || "",
+    fromHandle: "me",
+  });
+  searchInputManual = true;
+  await searchSimilar();
+}
+
+async function searchQuestionPosts() {
+  els.searchInput.value = buildSearchQueryWithOps({
+    base: currentSearchQuery() || currentContext?.tweetText?.slice(0, 24) || "",
+    question: true,
+  });
+  searchInputManual = true;
+  await searchSimilar();
+}
+
+function scanMentions() {
+  const replies = currentContext?.replies || [];
+  if (!replies.length) return setHint("还没有读到评论或提及。", true);
+  renderInsight(replies.slice(0, 12).map((item) => `${classifyMention(item.text)} · ${item.author || ""}：${item.text}`));
+  switchTab("ops");
+}
+
+async function showBookmarkTopics() {
+  const items = previewMode ? [{ tweetText: PREVIEW_CONTEXT.tweetText }] : await send("GET_BOOKMARKS");
+  const topics = bookmarkTopics(items);
+  renderInsight(topics.length ? topics.map((item) => `选题：${item}`) : ["收藏里还提炼不出选题。"]);
+  switchTab("ops");
+}
+
+async function showBookmarkSentences() {
+  const items = previewMode ? [{ tweetText: PREVIEW_CONTEXT.tweetText }] : await send("GET_BOOKMARKS");
+  const sentences = reusableSentences(items);
+  renderInsight(sentences.length ? sentences : ["收藏里还没有可复用的句子。"]);
+  switchTab("ops");
+}
+
+function normalizeDraftThread() {
+  const next = normalizeThreadNumbers(els.output.value);
+  if (!next) return setHint("当前草稿是空的。", true);
+  els.output.value = next;
+  updateCharCount();
+  setHint("已规范线程编号。");
+}
+
+function showEngagementShares() {
+  const snap = engagementSnapshot(currentContext?.metrics || {});
+  renderInsight([
+    `回复占比 ${shareLabel(snap.replies, snap.interactions)}`,
+    `转发占比 ${shareLabel(snap.reposts, snap.interactions)}`,
+    `喜欢占比 ${shareLabel(snap.likes, snap.interactions)}`,
+    `收藏 ${snap.bookmarks}，喜欢 ${snap.likes}。收藏和喜欢分开看。`,
+  ]);
+  switchTab("ops");
+}
+
+function showMetricNotes() {
+  renderInsight(publicMetricNotes());
+  switchTab("ops");
+}
+
+function applyUtmToDraft() {
+  const entities = extractEntities(els.output.value);
+  if (!entities.urls.length) return setHint("草稿里还没有可补 UTM 的链接。", true);
+  let next = els.output.value;
+  for (const url of entities.urls) {
+    try {
+      next = next.replace(url, buildUtmUrl(url));
+    } catch {
+      // keep the original url if it is not absolute
+    }
+  }
+  els.output.value = next;
+  setHint("已给草稿链接补上 UTM。");
 }
 
 async function searchQuoteDiscussion() {
@@ -1904,6 +2234,114 @@ async function replyToVisibleComment(item) {
   els.instruction.value = `针对这条评论回复：${item.text}`;
   await persistWritingPrefs();
   setHint(response.result?.ready ? "已打开这条评论的回复框，可生成草稿后确认发送。" : response.result?.reason);
+}
+
+async function sendQuote() {
+  const text = els.output.value.trim();
+  if (!text) return setHint("还没有可发送的引用评语。", true);
+  const ok = await confirmAction("确认发送这条引用？", previewMode ? "预览模式不会真的发到 X。" : "发送前请再看一遍草稿。插件不会自动连发。");
+  if (!ok) return setHint("已取消发送引用。");
+  if (previewMode) return setHint("预览模式不会发送引用。");
+  await fillQuote();
+  const tab = await getPostTab();
+  const response = await sendToTab(tab.id, { type: "SUBMIT_COMPOSER", payload: { text, mode: "post" } });
+  if (!response?.ok) throw new Error(response?.error || "引用发送失败");
+  setHint(response.result?.submitted ? "已提交引用。请在 X 页面确认是否发出。" : response.result?.reason || "引用已填入，但还没有发出。", !response.result?.submitted);
+}
+
+async function openRepostSource() {
+  const url = currentContext?.quoteUrl || currentContext?.tweetUrl;
+  if (!url) return setHint("还没有可打开的转帖或引用链接。", true);
+  await openUrl(url);
+}
+
+async function searchCashTag() {
+  const tag = (currentContext?.tweetText || "").match(/\$[A-Za-z]{1,6}/)?.[0] || "$";
+  els.searchInput.value = tag;
+  searchInputManual = true;
+  await searchSimilar();
+}
+
+async function searchCompetitor() {
+  const handle = els.mentionInput?.value.trim() || currentContext?.handle;
+  if (!handle) return setHint("请先填写提及账号，或打开一条帖子。", true);
+  els.searchInput.value = buildSearchQueryWithOps({
+    base: currentSearchQuery() || "",
+    fromHandle: handle,
+  });
+  searchInputManual = true;
+  await searchSimilar();
+}
+
+async function searchSpaces() {
+  els.searchInput.value = buildSearchQueryWithOps({
+    base: currentSearchQuery() || currentContext?.tweetText?.slice(0, 24) || "",
+    media: "spaces",
+  });
+  searchInputManual = true;
+  await searchSimilar();
+}
+
+async function showBookmarkSignals() {
+  const items = previewMode ? [{ tweetText: PREVIEW_CONTEXT.tweetText, tag: "选题" }] : await send("GET_BOOKMARKS");
+  const signals = highBookmarkSignals(items);
+  renderInsight(signals.length ? signals.map((item) => `选题信号：${item}`) : ["还没有高收藏或已标选题的收藏。"]);
+  switchTab("ops");
+}
+
+async function cleanInvalidBookmarks() {
+  if (previewMode) return setHint("预览模式不会清理收藏。");
+  const items = await send("GET_BOOKMARKS");
+  const bad = invalidBookmarkUrls(items);
+  for (const item of bad) await send("REMOVE_BOOKMARK", { id: item.id });
+  await renderBookmarks();
+  setHint(bad.length ? `已清理 ${bad.length} 条失效收藏链接。` : "没有发现失效收藏链接。");
+}
+
+async function showBaseline() {
+  const map = previewMode ? {} : await send("GET_WATCH");
+  renderInsight([...observeBaseline(map), ...premiumNotes(postLimit), ...grokVerifyNotes(els.output.value)]);
+  switchTab("ops");
+}
+
+function showMediaCheck() {
+  renderInsight(mediaAdvice(currentContext || {}));
+  switchTab("ops");
+}
+
+function showSafetyScan() {
+  renderInsight([...safetyScan(currentContext || {}, els.output.value), ...moneyScan(els.output.value)]);
+  switchTab("ops");
+}
+
+async function exportAnalysis() {
+  const payload = {
+    context: currentContext || {},
+    draft: els.output.value,
+    watch: previewMode ? {} : await send("GET_WATCH"),
+    exportedAt: new Date().toISOString(),
+  };
+  downloadJson("xops-analysis.json", payload);
+  setHint("已导出本轮分析。");
+}
+
+function showVisiblePosts() {
+  const posts = currentContext?.visiblePosts || [];
+  renderVisiblePosts(posts);
+  renderInsight(posts.length ? posts.slice(0, 8).map((item) => `${item.author || ""}：${item.text}`) : ["当前页没有读到可见帖。首页只读取当前可见内容，不做无限滚动采集，也不自动点赞。"]);
+  switchTab("ops");
+}
+
+async function queueMentions() {
+  const posts = [...(currentContext?.replies || []), ...(currentContext?.visiblePosts || [])];
+  const pending = posts.filter((item) => classifyMention(item.text) !== "普通提及");
+  renderInsight(pending.length ? pending.map((item) => `${classifyMention(item.text)} · ${item.author || ""}：${item.text}`) : ["没有待处理的提问、投诉、合作或采访。"]);
+  if (!previewMode) {
+    const stored = await send("GET_CHECKLIST");
+    await send("SAVE_CHECKLIST", { ...stored, mentions: false });
+    await renderChecklist();
+  }
+  switchTab("ops");
 }
 
 async function fillQuote() {
