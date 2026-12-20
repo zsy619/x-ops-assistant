@@ -15,12 +15,12 @@ Thumbs.db
 *.p12
 *.key
 
+# Build output
+dist/
+
 # Chrome extension packages
 *.crx
 *.zip
-dist/*.zip
-dist/*.crx
-dist/*.pem
 
 # Logs and caches
 *.log
