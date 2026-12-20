@@ -1,0 +1,29 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Secrets and local env
+.env
+.env.*
+*.pem
+*.p12
+*.key
+
+# Chrome extension packages
+*.crx
+*.zip
+dist/*.zip
+dist/*.crx
+dist/*.pem
+
+# Logs and caches
+*.log
+node_modules/
+.cache/
+coverage/

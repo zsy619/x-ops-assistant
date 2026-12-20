@@ -1,0 +1,840 @@
+(() => {
+  if (!isRuntimeAlive()) return;
+  if (isSameLiveSession()) return;
+  teardownPreviousSession();
+
+  const CONTENT_REV = "0.10.2";
+  const TRACK_DEBOUNCE_MS = 400;
+  let lastSignature = "";
+  let trackTimer = 0;
+  let hrefTimer = 0;
+  let pinnedArticle = null;
+  let trackingObserver = null;
+  let composerBusy = false;
+
+  try {
+    bindContent();
+    markLiveSession();
+  } catch (error) {
+    teardownPreviousSession();
+    throw error;
+  }
+
+function isRuntimeAlive() {
+  try {
+    return Boolean(chrome.runtime?.id);
+  } catch {
+    return false;
+  }
+}
+
+function isSameLiveSession() {
+  try {
+    return globalThis.__xopsRuntimeMarker?.id === chrome.runtime.id && globalThis.__xopsContentReady;
+  } catch {
+    return false;
+  }
+}
+
+function markLiveSession() {
+  globalThis.__xopsRuntimeMarker = chrome.runtime;
+  globalThis.__xopsContentReady = true;
+}
+
+function teardownPreviousSession() {
+  try {
+    globalThis.__xopsCleanup?.();
+  } catch {
+    // previous session may already be invalid
+  }
+  globalThis.__xopsCleanup = null;
+  globalThis.__xopsContentReady = false;
+}
+
+function replyToSender(sendResponse, payload) {
+  try {
+    sendResponse(payload);
+  } catch {
+    // the message channel may already be closed
+  }
+}
+
+function bindContent() {
+  const onMouseOver = (event) => {
+    const article = event.target?.closest?.('article[data-testid="tweet"], article');
+    if (article) pinnedArticle = article;
+  };
+  const onMessage = (message, sender, sendResponse) => {
+    if (sender?.id && sender.id !== chrome.runtime.id) return;
+    handleMessage(message)
+      .then((result) => replyToSender(sendResponse, { ok: true, result }))
+      .catch((error) => replyToSender(sendResponse, { ok: false, error: error.message || String(error) }));
+    return true;
+  };
+  document.addEventListener("mouseover", onMouseOver, true);
+  chrome.runtime.onMessage.addListener(onMessage);
+  startTracking();
+  globalThis.__xopsCleanup = () => {
+    document.removeEventListener("mouseover", onMouseOver, true);
+    try {
+      chrome.runtime.onMessage.removeListener(onMessage);
+    } catch {
+      // runtime may already be gone
+    }
+    trackingObserver?.disconnect();
+    window.removeEventListener("popstate", scheduleTrack);
+    clearTimeout(trackTimer);
+    clearInterval(hrefTimer);
+  };
+}
+
+function collectContext() {
+  const selection = String(window.getSelection?.() || "").trim();
+  const articles = listTweets();
+  const pageKind = detectPageKind();
+  const primary = findPrimaryTweet(articles);
+  const tweet = readTweet(primary);
+  const articleDoc = readArticleDocument();
+  const tweetText = pageKind === "article" ? articleDoc.text || tweet.text : tweet.text || articleDoc.text;
+  const replies =
+    pageKind === "status" || pageKind === "article" || pageKind === "notifications" || pageKind === "bookmarks"
+      ? articles
+          .filter((node) => node !== primary)
+          .map(readTweet)
+          .filter((item) => item.text)
+          .slice(0, 40)
+      : [];
+  const pageText = tweetText ? "" : clip(document.body?.innerText || "", 1800);
+  const profile = pageKind === "profile" ? readProfile() : {};
+  const metrics = tweet.metrics && Object.keys(tweet.metrics).length ? tweet.metrics : readPageMetrics();
+
+  return {
+    url: location.href,
+    pageTitle: document.title,
+    pageKind,
+    author: tweet.author || articleDoc.author || profile.author || "",
+    handle: tweet.handle || articleDoc.handle || profile.handle || "",
+    tweetText,
+    tweetUrl: tweet.url || articleDoc.url || (pageKind === "status" || pageKind === "article" ? location.href : ""),
+    metrics,
+    bookmarked: tweet.bookmarked || pageActionDone("bookmark"),
+    liked: tweet.liked || pageActionDone("like"),
+    reposted: tweet.reposted || pageActionDone("retweet"),
+    time: tweet.time,
+    mediaCount: tweet.mediaCount,
+    mediaAlt: tweet.mediaAlt,
+    mediaKinds: tweet.mediaKinds,
+    quoteText: tweet.quoteText,
+    quoteUrl: tweet.quoteUrl,
+    pollOptions: tweet.pollOptions,
+    communityNote: tweet.communityNote,
+    promoted: tweet.promoted,
+    verified: tweet.verified || profile.verified || false,
+    pinned: tweet.pinned,
+    profile,
+    replies,
+    replyCount: replies.length,
+    selection,
+    pageText: pageKind === "messages" ? "" : pageText,
+    query: readSearchQuery(),
+    searchResults: pageKind === "search" ? collectSearchResults() : [],
+    keywords: [],
+    capturedAt: new Date().toISOString(),
+    rev: CONTENT_REV,
+  };
+}
+
+async function collectContextWhenReady() {
+  for (let i = 0; i < 12; i += 1) {
+    const context = collectContext();
+    if (context.tweetText || !["status", "article"].includes(context.pageKind)) return context;
+    await sleep(250);
+  }
+  return collectContext();
+}
+
+function collectSearchResults() {
+  if (detectPageKind() !== "search") {
+    throw new Error("当前页不是搜索结果。请先搜索，或打开 X 的搜索页。");
+  }
+  return listTweets()
+    .map(readTweet)
+    .filter((item) => item.text)
+    .slice(0, 20);
+}
+
+function listTweets() {
+  const tagged = [...document.querySelectorAll('article[data-testid="tweet"]')];
+  if (tagged.length) return tagged;
+  return [...document.querySelectorAll("article")].filter((node) => !node.parentElement?.closest("article"));
+}
+
+function findPrimaryTweet(articles = listTweets()) {
+  if (!articles.length) return null;
+  const pageKind = detectPageKind();
+  if (pageKind === "status" || pageKind === "article") {
+    const statusId = currentStatusId();
+    const matched = statusId
+      ? articles.find((node) => tweetUrlOf(node).includes(statusId) || readTweet(node).url.includes(statusId))
+      : null;
+    return matched || articles[0];
+  }
+  if (pinnedArticle && articles.includes(pinnedArticle)) return pinnedArticle;
+  const focused = articles.find((node) => node.matches(":hover"));
+  if (focused) return focused;
+  if (["search", "notifications", "bookmarks", "lists", "profile", "communities", "home"].includes(pageKind)) {
+    return articles[0];
+  }
+  return null;
+}
+
+function currentStatusId() {
+  return location.pathname.match(/\/(?:status|article)\/(\d+)/)?.[1] || "";
+}
+
+function tweetTextNode(article) {
+  return textBlocks(article)[0] || null;
+}
+
+function textBlocks(root) {
+  if (!root) return [];
+  const owns = (node) => {
+    const host = node.closest("article");
+    return !host || host === root;
+  };
+  const classic = [...root.querySelectorAll('[data-testid="tweetText"]')].filter(owns);
+  if (classic.length) return classic;
+  return [...root.querySelectorAll("div[lang]")].filter((node) => owns(node) && !node.parentElement?.closest("div[lang]"));
+}
+
+function readTweetText(root) {
+  const joined = textBlocks(root)
+    .map((node) => textOf(node))
+    .filter(Boolean)
+    .join("\n\n");
+  if (joined) return joined;
+  return fallbackTweetText(root);
+}
+
+function fallbackTweetText(article) {
+  if (!article) return "";
+  const articleBody = article.querySelector('[data-article-part="body"]');
+  if (articleBody) {
+    const title = textOf(article.querySelector('[data-article-part="title"]') || document.querySelector('[data-article-part="title"]'));
+    return [title, textOf(articleBody)].filter(Boolean).join("\n\n");
+  }
+  const lines = String(article.innerText || "")
+    .split("\n")
+    .map((line) => line.trim());
+  const handleIndex = lines.findIndex((line) => /^@[A-Za-z0-9_]+$/.test(line));
+  const start = handleIndex >= 0 ? handleIndex + 1 : 0;
+  const body = [];
+  for (const line of lines.slice(start)) {
+    if (/^(Show translation|翻译帖子|显示翻译)$/i.test(line)) continue;
+    if (/^\d{1,2}:\d{2}/.test(line) || (/(Views|查看)/i.test(line) && /\d/.test(line))) break;
+    if (/^(Reply|Repost|Like|Bookmark|Share|回复|转发|喜欢|收藏|分享)$/i.test(line)) break;
+    body.push(line);
+  }
+  return body.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+function tweetUrlOf(article) {
+  if (!article) return "";
+  const timeLink = article.querySelector("time")?.closest("a");
+  if (timeLink?.href) return timeLink.href;
+  const statusId = currentStatusId();
+  const links = [...article.querySelectorAll('a[href*="/status/"], a[href*="/article/"]')].filter(
+    (node) => node.closest("article") === article && !/\/media\//.test(node.href)
+  );
+  const ownStatus = statusId ? links.find((node) => node.href.includes(`/status/${statusId}`)) : null;
+  const own = ownStatus || (statusId ? links.find((node) => node.href.includes(statusId)) : null);
+  return (own || links[0])?.href || "";
+}
+
+function readViews(root) {
+  if (!root) return "";
+  const analytics = textOf(root.querySelector('a[href*="/analytics"]'));
+  if (analytics) return analytics.replace(/\s*(Views|查看).*$/i, "").trim() || analytics;
+  const labeled = [...root.querySelectorAll("a, span")].find((node) => /(Views|查看)/i.test(node.innerText || ""));
+  const labeledMatch = labeled?.innerText.match(/([\d.,]+[万亿KMB]?)/);
+  if (labeledMatch) return labeledMatch[1];
+  return (String(root.innerText || "").match(/([\d.,]+[万亿KMB]?)\s*(Views|查看)/i) || [])[1] || "";
+}
+
+function authorOf(article) {
+  if (!article) return { author: "", handle: "" };
+  const user = textOf(article.querySelector('[data-testid="User-Name"]'));
+  const handleMatch = user.match(/@[\w]+/) || article.innerText.match(/@[A-Za-z0-9_]+/);
+  const handle = handleMatch ? handleMatch[0] : "";
+  if (user) return { author: user, handle };
+  const lines = String(article.innerText || "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const name = lines.find((line) => line !== handle && !/^@/.test(line)) || "";
+  return { author: [name, handle].filter(Boolean).join(" "), handle };
+}
+
+function metricFromControl(root, action, oldTestId) {
+  const node =
+    root.querySelector(`[data-testid="${oldTestId}"]`) ||
+    root.querySelector(`[data-engagement-action="${action}"]`) ||
+    [...root.querySelectorAll("button, a")].find((item) =>
+      new RegExp(action === "retweet" ? "repost|retweet|转发" : action === "like" ? "like|喜欢" : action === "reply" ? "repl|回复" : "bookmark|收藏", "i").test(
+        item.getAttribute("aria-label") || ""
+      )
+    );
+  return textOf(node) || "0";
+}
+
+function pageActionDone(action) {
+  const node = document.querySelector(`[data-engagement-action="${action}"]`);
+  const label = `${node?.getAttribute("aria-label") || ""} ${node?.innerText || ""}`;
+  if (action === "like") return /Liked|Unlike|已喜欢|取消喜欢/i.test(label);
+  if (action === "retweet") return /Undo repost|Reposted|已转发|取消转发/i.test(label);
+  if (action === "bookmark") return /Remove Bookmark|Bookmarked|已收藏|取消收藏/i.test(label);
+  return false;
+}
+
+function readPageMetrics() {
+  return {
+    replies: metricFromControl(document, "reply", "reply"),
+    reposts: metricFromControl(document, "retweet", "retweet"),
+    likes: metricFromControl(document, "like", "like"),
+    views: readViews(document),
+    quotes: textOf(document.querySelector('a[href*="/quotes"]')) || "0",
+    bookmarks: metricFromControl(document, "bookmark", "bookmark"),
+  };
+}
+
+function readArticleDocument() {
+  const titleNode =
+    document.querySelector('[data-article-part="title"]') ||
+    document.querySelector('[data-testid="twitter-article-title"]') ||
+    document.querySelector('[data-testid="twitterArticleTitle"]');
+  const bodyNode =
+    document.querySelector('[data-article-part="body"]') ||
+    document.querySelector('[data-testid="twitterArticleRichTextView"]') ||
+    document.querySelector('[data-testid="longformRichTextComponent"]') ||
+    document.querySelector('[data-testid="twitterArticleReadView"]');
+  const onArticlePage = detectPageKind() === "article" || Boolean(titleNode || bodyNode);
+  if (!onArticlePage) return { title: "", text: "", author: "", handle: "", url: "" };
+  const title = textOf(titleNode) || textOf(document.querySelector("h1"));
+  const body = textOf(bodyNode);
+  const identity = articleIdentity();
+  const text = [title, body].filter(Boolean).join("\n\n");
+  return { title, text, author: identity.author, handle: identity.handle, url: location.href };
+}
+
+function articleIdentity() {
+  const links = [...document.querySelectorAll("a[href]")];
+  const handleLink = links.find((node) => {
+    const href = node.getAttribute("href") || "";
+    return /^@[A-Za-z0-9_]+$/.test(textOf(node)) && /^\/[A-Za-z0-9_]+\/?$/.test(href);
+  });
+  const handle = handleLink ? textOf(handleLink) : "";
+  const nameLink = handleLink
+    ? links.find((node) => node.getAttribute("href") === handleLink.getAttribute("href") && textOf(node) && !textOf(node).startsWith("@"))
+    : null;
+  return { author: [textOf(nameLink), handle].filter(Boolean).join(" "), handle };
+}
+
+function readTweet(article) {
+  if (!article) {
+    return {
+      author: "",
+      handle: "",
+      text: "",
+      url: "",
+      metrics: {},
+      bookmarked: false,
+      liked: false,
+      reposted: false,
+      time: "",
+      mediaCount: 0,
+      mediaAlt: [],
+      mediaKinds: [],
+      quoteText: "",
+      quoteUrl: "",
+      pollOptions: [],
+      communityNote: "",
+      promoted: false,
+      verified: false,
+      pinned: false,
+    };
+  }
+  const identity = authorOf(article);
+  const photos = [...article.querySelectorAll('[data-testid="tweetPhoto"] img, img[src*="pbs.twimg.com/media/"]')];
+  const quoteRoot =
+    article.querySelector('[data-testid="quoteTweet"]') ||
+    article.querySelector('[data-slot="embedded-tweet-frame"]') ||
+    [...article.querySelectorAll("article")].find((node) => node !== article);
+  const pollOptions = [...article.querySelectorAll('[data-testid="pollOption"], [role="radio"]')]
+    .map((node) => textOf(node))
+    .filter(Boolean)
+    .slice(0, 4);
+  const noteNode =
+    article.querySelector('[data-testid="birdwatch-pivot"]') ||
+    article.querySelector('[data-testid="communityNotes"]');
+  const likeLabel = article.querySelector('[data-engagement-action="like"]')?.getAttribute("aria-label") || "";
+  const repostLabel = article.querySelector('[data-engagement-action="retweet"]')?.getAttribute("aria-label") || "";
+  const bookmarkLabel = article.querySelector('[data-engagement-action="bookmark"]')?.getAttribute("aria-label") || "";
+  return {
+    author: identity.author,
+    handle: identity.handle,
+    text: readTweetText(article),
+    url: tweetUrlOf(article),
+    time: article.querySelector("time")?.getAttribute("datetime") || "",
+    mediaCount: article.querySelectorAll('[data-testid="tweetPhoto"], video, [data-testid="videoPlayer"], img[src*="pbs.twimg.com/media/"]').length,
+    mediaAlt: photos.map((img) => img.getAttribute("alt") || "").filter((alt) => alt && alt !== "Image"),
+    mediaKinds: [
+      article.querySelector('[data-testid="tweetPhoto"], img[src*="pbs.twimg.com/media/"]') ? "image" : "",
+      article.querySelector("video, [data-testid='videoPlayer']") ? "video" : "",
+    ].filter(Boolean),
+    quoteText: quoteRoot ? readTweetText(quoteRoot) : "",
+    quoteUrl: quoteRoot ? tweetUrlOf(quoteRoot) : "",
+    pollOptions,
+    communityNote: clip(textOf(noteNode), 280),
+    promoted: /Promoted|推广|广告/.test(article.innerText || ""),
+    verified: Boolean(article.querySelector('[data-testid="icon-verified"], svg[aria-label*="Verified" i], svg[aria-label*="认证"]')),
+    pinned: /Pinned|置顶/.test(article.innerText || ""),
+    metrics: {
+      replies: metricFromControl(article, "reply", "reply"),
+      reposts: metricFromControl(article, "retweet", "retweet") || metricOf(article, "unretweet"),
+      likes: metricFromControl(article, "like", "like") || metricOf(article, "unlike"),
+      views: readViews(article),
+      quotes: textOf(article.querySelector('a[href*="/quotes"]')) || "0",
+      bookmarks: metricFromControl(article, "bookmark", "bookmark") || metricOf(article, "removeBookmark"),
+    },
+    bookmarked: Boolean(article.querySelector('[data-testid="removeBookmark"]')) || /Remove Bookmark|Bookmarked|已收藏|取消收藏/i.test(bookmarkLabel),
+    liked: Boolean(article.querySelector('[data-testid="unlike"]')) || /Liked|Unlike|已喜欢|取消喜欢/i.test(likeLabel),
+    reposted: Boolean(article.querySelector('[data-testid="unretweet"]')) || /Undo repost|Reposted|已转发|取消转发/i.test(repostLabel),
+  };
+}
+
+function readProfile() {
+  const handleMatch = location.pathname.match(/^\/([A-Za-z0-9_]+)/);
+  return {
+    author: textOf(document.querySelector('[data-testid="UserName"]')),
+    handle: handleMatch ? `@${handleMatch[1]}` : "",
+    bio: textOf(document.querySelector('[data-testid="UserDescription"]')),
+    verified: Boolean(document.querySelector('[data-testid="UserName"] [data-testid="icon-verified"]')),
+    followers: textOf(document.querySelector('a[href$="/verified_followers"], a[href$="/followers"]')),
+    following: textOf(document.querySelector('a[href$="/following"]')),
+  };
+}
+
+function metricOf(article, testid) {
+  const node = article.querySelector(`[data-testid="${testid}"]`);
+  return textOf(node) || "0";
+}
+
+function detectPageKind() {
+  const path = location.pathname;
+  const articleDom = Boolean(
+    document.querySelector('[data-article-part="body"], [data-article-part="title"], [data-testid="twitterArticleReadView"], [data-testid="twitterArticleTitle"]')
+  );
+  if (path.includes("/article/") || path.startsWith("/i/article") || (path.includes("/status/") && articleDom)) return "article";
+  if (path.includes("/status/")) return "status";
+  if (path.startsWith("/search")) return "search";
+  if (path === "/home" || path === "/") return "home";
+  if (path.startsWith("/notifications")) return "notifications";
+  if (path.includes("/bookmarks")) return "bookmarks";
+  if (path.includes("/lists") || path.startsWith("/i/lists")) return "lists";
+  if (path.includes("/communities")) return "communities";
+  if (path.includes("/spaces") || path.startsWith("/i/spaces")) return "spaces";
+  if (path.includes("/broadcasts") || path.includes("/live")) return "live";
+  if (path.startsWith("/messages") || path.startsWith("/i/chat")) return "messages";
+  if (path.startsWith("/explore")) return "explore";
+  if (path.includes("analytics")) return "analytics";
+  if (path.startsWith("/settings")) return "settings";
+  if (path.startsWith("/compose")) return "compose";
+  if (/^\/[A-Za-z0-9_]+\/?$/.test(path) && !["home", "explore", "notifications", "messages", "settings", "compose", "search", "i"].includes(path.slice(1))) {
+    return "profile";
+  }
+  return "page";
+}
+
+function readSearchQuery() {
+  const input =
+    document.querySelector('input[data-testid="SearchBox_Search_Input"]') ||
+    document.querySelector('input[aria-label*="Search" i], input[placeholder*="Search" i], input[placeholder*="搜索"]');
+  if (input?.value) return input.value.trim();
+  return new URLSearchParams(location.search).get("q") || "";
+}
+
+function textOf(node) {
+  return node ? node.innerText.trim() : "";
+}
+
+function clip(text, max) {
+  const value = String(text || "").replace(/\s+\n/g, "\n").trim();
+  return value.length > max ? `${value.slice(0, max)}…` : value;
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitFor(selector, timeout = 4000) {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    const node = document.querySelector(selector);
+    if (node) return node;
+    await sleep(120);
+  }
+  return null;
+}
+
+function isVisible(node) {
+  return Boolean(node && (node.offsetWidth || node.offsetHeight || node.getClientRects().length));
+}
+
+function listEditors() {
+  return [
+    ...document.querySelectorAll('[data-testid^="tweetTextarea_"][role="textbox"]'),
+    ...document.querySelectorAll('[role="dialog"] textarea'),
+    ...document.querySelectorAll('[role="dialog"] [role="textbox"]'),
+    ...document.querySelectorAll('[role="textbox"][contenteditable="true"]'),
+    ...document.querySelectorAll('textarea[aria-label*="新鲜事"], textarea[aria-label*="happening" i]'),
+  ].filter((node, index, list) => list.indexOf(node) === index && isVisible(node));
+}
+
+function composerMode(box) {
+  if (!box) return "";
+  const dialog = box.closest('[role="dialog"]');
+  const label = document.querySelector('[data-testid="tweetTextarea_0_label"]');
+  const blob = [
+    dialog?.innerText || "",
+    dialog ? "" : label?.innerText || "",
+    box.getAttribute("aria-label") || "",
+    box.getAttribute("placeholder") || "",
+  ].join(" ");
+  if (/发布你的回复|回复给|Post your reply|Tweet your reply|Replying to/.test(blob)) return "reply";
+  if (dialog) return "post";
+  if (["status", "article", "notifications"].includes(detectPageKind())) return "reply";
+  if (/有什么新鲜事|发生什么新鲜事|What.?s happening/i.test(blob)) return "post";
+  return "";
+}
+
+function findPostComposer() {
+  return listEditors().find((box) => composerMode(box) === "post") || null;
+}
+
+function findReplyComposer() {
+  return listEditors().find((box) => composerMode(box) === "reply") || null;
+}
+
+function findComposeTrigger() {
+  return (
+    document.querySelector('[data-testid="SideNav_NewTweet_Button"]') ||
+    document.querySelector('a[href="/compose/post"]') ||
+    document.querySelector('a[href="/compose/tweet"]') ||
+    document.querySelector('[aria-label="发帖"]') ||
+    document.querySelector('[aria-label="Post"]') ||
+    document.querySelector('a[href="/compose/post"]')
+  );
+}
+
+function editorText(box) {
+  return String(box.value || box.innerText || "")
+    .replace(/\u00a0/g, " ")
+    .trim();
+}
+
+function fillBox(box, text) {
+  const target = String(text || "");
+  box.focus();
+  if (box instanceof HTMLTextAreaElement || box instanceof HTMLInputElement) {
+    box.value = target;
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    box.dispatchEvent(new Event("change", { bubbles: true }));
+    return;
+  }
+  document.execCommand("selectAll", false);
+  document.execCommand("delete", false);
+  document.execCommand("insertText", false, target);
+  if (editorText(box) === target.trim()) return;
+  document.execCommand("selectAll", false);
+  document.execCommand("insertText", false, target);
+  if (editorText(box) === target.trim()) return;
+  box.textContent = target;
+  box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+}
+
+async function fillComposer(text, mode = "post") {
+  const box = mode === "reply" ? await openReplyComposer() : await openPostComposer();
+  if (!box) {
+    return {
+      filled: false,
+      reason:
+        mode === "reply"
+          ? "当前页没有找到回复入口。请先打开一条帖子详情。"
+          : "没有打开发帖弹窗，草稿没有写入评论框。请再试一次，或先点左侧「发帖」。",
+    };
+  }
+  fillBox(box, text);
+  return { filled: true, mode, target: mode === "reply" ? "reply" : "post-dialog" };
+}
+
+async function openPostComposer() {
+  const existing = findPostComposer();
+  if (existing) return existing;
+  const trigger = findComposeTrigger();
+  if (!(trigger instanceof HTMLElement)) return null;
+  trigger.click();
+  const start = Date.now();
+  while (Date.now() - start < 6000) {
+    const box = findPostComposer();
+    if (box) return box;
+    await sleep(120);
+  }
+  return null;
+}
+
+async function openReplyComposer() {
+  const existing = findReplyComposer();
+  if (existing) return existing;
+  if (!canActOnTweet() && detectPageKind() !== "status") return null;
+  const article = findPrimaryTweet();
+  const reply =
+    article?.querySelector?.('[data-testid="reply"]') ||
+    article?.querySelector?.('[data-engagement-action="reply"]') ||
+    document.querySelector('[data-engagement-action="reply"]');
+  if (reply instanceof HTMLElement) reply.click();
+  const start = Date.now();
+  while (Date.now() - start < 4000) {
+    const box = findReplyComposer();
+    if (box) return box;
+    await sleep(120);
+  }
+  return null;
+}
+
+function findSubmitButton(mode, box) {
+  const root = box?.closest('[role="dialog"]') || document;
+  if (mode === "post") {
+    return (
+      root.querySelector('[data-testid="tweetButton"]') ||
+      [...root.querySelectorAll("button")].find((button) => /^(发帖|Post|发布|Reply|回复)$/.test((button.innerText || "").trim())) ||
+      null
+    );
+  }
+  return (
+    document.querySelector('[data-testid="tweetButtonInline"]') ||
+    root.querySelector('[data-testid="tweetButton"]') ||
+    [...root.querySelectorAll("button")].find((button) => /^(回复|Reply)$/.test((button.innerText || "").trim())) ||
+    null
+  );
+}
+
+async function submitComposer(text, mode = "post") {
+  const filled = await fillComposer(text, mode);
+  if (!filled.filled) return filled;
+  await sleep(250);
+  const box = mode === "reply" ? findReplyComposer() : findPostComposer();
+  const button = findSubmitButton(mode, box);
+  if (!button || button.getAttribute("aria-disabled") === "true" || button.disabled) {
+    return { filled: true, submitted: false, reason: "已填入输入框，但 X 还不允许发送。请按页面上的推文规则改完后手动发送。" };
+  }
+  button.click();
+  return { filled: true, submitted: true, mode };
+}
+
+function actionRoot() {
+  return findPrimaryTweet() || (detectPageKind() === "article" ? document : null);
+}
+
+function findActionButton(root, testid, action) {
+  if (!root) return null;
+  return (
+    root.querySelector(`[data-testid="${testid}"]`) ||
+    (action ? root.querySelector(`[data-engagement-action="${action}"]`) : null)
+  );
+}
+
+function clickTweetAction(testid, alreadyTestid, doneLabel) {
+  if (!canActOnTweet()) {
+    return { done: false, reason: "请先打开一条帖子详情，或把鼠标停在要处理的帖子上。" };
+  }
+  const root = actionRoot();
+  if (!root) return { done: false, reason: "当前页没有找到帖子。" };
+  if (alreadyTestid && root.querySelector(`[data-testid="${alreadyTestid}"]`)) {
+    return { done: true, already: true };
+  }
+  const action = { like: "like", unlike: "like", retweet: "retweet", unretweet: "retweet", bookmark: "bookmark", removeBookmark: "bookmark" }[testid];
+  const button = findActionButton(root, testid, action);
+  if (!button) return { done: false, reason: `当前帖没有找到${doneLabel}按钮。` };
+  button.click();
+  return { done: true, already: false };
+}
+
+function canActOnTweet() {
+  const kind = detectPageKind();
+  return ["status", "article", "notifications", "bookmarks", "lists", "profile"].includes(kind) || Boolean(pinnedArticle);
+}
+
+function findTweetByUrl(url) {
+  const id = String(url || "").match(/\/status\/(\d+)/)?.[1];
+  if (!id) return null;
+  return listTweets().find((node) => readTweet(node).url.includes(`/status/${id}`)) || null;
+}
+
+async function replyToTweet(url) {
+  const article = findTweetByUrl(url) || findPrimaryTweet();
+  if (!article) return { filled: false, reason: "没有找到要回复的评论。" };
+  pinnedArticle = article;
+  article.scrollIntoView({ block: "center" });
+  const reply = article.querySelector('[data-testid="reply"]');
+  if (reply instanceof HTMLElement) reply.click();
+  const start = Date.now();
+  while (Date.now() - start < 4000) {
+    const box = findReplyComposer();
+    if (box) return { ready: true, url: readTweet(article).url };
+    await sleep(120);
+  }
+  return { ready: false, reason: "已点开回复，但还没有找到回复框。" };
+}
+
+async function openQuoteComposer() {
+  const article = findPrimaryTweet();
+  if (!article) return null;
+  const repost = article.querySelector('[data-testid="retweet"], [data-testid="unretweet"]');
+  if (repost instanceof HTMLElement) repost.click();
+  const start = Date.now();
+  while (Date.now() - start < 4000) {
+    const quote = [...document.querySelectorAll('[role="menuitem"], a, div[role="button"]')].find((node) =>
+      /引用|Quote/.test((node.innerText || node.getAttribute("aria-label") || "").trim())
+    );
+    if (quote instanceof HTMLElement) {
+      quote.click();
+      break;
+    }
+    await sleep(120);
+  }
+  const waitStart = Date.now();
+  while (Date.now() - waitStart < 4000) {
+    const box = findPostComposer() || listEditors()[0];
+    if (box) return box;
+    await sleep(120);
+  }
+  return null;
+}
+
+function bookmarkCurrent() {
+  if (!canActOnTweet()) {
+    return { bookmarked: false, reason: "请先打开一条帖子详情，或把鼠标停在要收藏的帖子上。" };
+  }
+  const root = actionRoot();
+  if (!root) return { bookmarked: false, reason: "当前页没有找到帖子。" };
+  if (root.querySelector('[data-testid="removeBookmark"]') || pageActionDone("bookmark")) {
+    return { bookmarked: true, already: true };
+  }
+  const button = findActionButton(root, "bookmark", "bookmark");
+  if (!button) return { bookmarked: false, reason: "当前帖没有找到收藏按钮。" };
+  button.click();
+  return { bookmarked: true, already: false };
+}
+
+function unbookmarkCurrent() {
+  if (!canActOnTweet()) {
+    return { bookmarked: true, reason: "请先打开一条帖子详情，或把鼠标停在要处理的帖子上。" };
+  }
+  const root = actionRoot();
+  if (!root) return { bookmarked: true, reason: "当前页没有找到帖子。" };
+  if (!root.querySelector('[data-testid="removeBookmark"]') && !pageActionDone("bookmark")) {
+    return { bookmarked: false, already: true };
+  }
+  const button = findActionButton(root, "removeBookmark", "bookmark");
+  if (!button) return { bookmarked: true, reason: "当前帖没有找到取消收藏按钮。" };
+  button.click();
+  return { bookmarked: false, already: false };
+}
+
+function signatureOf(context) {
+  return [context.url, context.tweetText, context.replyCount, context.query, context.searchResults.length].join("|");
+}
+
+function emitContext() {
+  if (!isRuntimeAlive()) {
+    teardownPreviousSession();
+    return;
+  }
+  const context = collectContext();
+  const signature = signatureOf(context);
+  if (signature === lastSignature) return;
+  lastSignature = signature;
+  try {
+    chrome.runtime.sendMessage({ type: "PAGE_CONTEXT_UPDATED", payload: context }).catch(() => {});
+  } catch {
+    teardownPreviousSession();
+  }
+}
+
+function scheduleTrack() {
+  clearTimeout(trackTimer);
+  trackTimer = setTimeout(emitContext, TRACK_DEBOUNCE_MS);
+}
+
+function startTracking() {
+  trackingObserver = new MutationObserver(scheduleTrack);
+  trackingObserver.observe(document.documentElement, { childList: true, subtree: true });
+  window.addEventListener("popstate", scheduleTrack);
+  let lastHref = location.href;
+  hrefTimer = setInterval(() => {
+    if (location.href === lastHref) return;
+    lastHref = location.href;
+    scheduleTrack();
+  }, 800);
+  scheduleTrack();
+}
+
+async function withComposerLock(task) {
+  if (composerBusy) throw new Error("正在写入输入框，请稍后再试。");
+  composerBusy = true;
+  try {
+    return await task();
+  } finally {
+    composerBusy = false;
+  }
+}
+
+async function handleMessage(message) {
+  switch (message?.type) {
+    case "PING":
+      return { ready: true, rev: CONTENT_REV };
+    case "GET_PAGE_CONTEXT":
+      return collectContextWhenReady();
+    case "GET_SEARCH_RESULTS":
+      return collectSearchResults();
+    case "FILL_COMPOSER":
+      return withComposerLock(() => fillComposer(String(message.payload?.text || ""), message.payload?.mode || "post"));
+    case "SUBMIT_COMPOSER":
+      return withComposerLock(() => submitComposer(String(message.payload?.text || ""), message.payload?.mode || "post"));
+    case "BOOKMARK_TWEET":
+      return bookmarkCurrent();
+    case "UNBOOKMARK_TWEET":
+      return unbookmarkCurrent();
+    case "LIKE_TWEET":
+      return clickTweetAction("like", "unlike", "喜欢");
+    case "UNLIKE_TWEET":
+      return clickTweetAction("unlike", "", "取消喜欢");
+    case "REPOST_TWEET":
+      return clickTweetAction("retweet", "unretweet", "转发");
+    case "UNREPOST_TWEET":
+      return clickTweetAction("unretweet", "", "取消转发");
+    case "REPLY_TO_TWEET":
+      return replyToTweet(String(message.payload?.url || ""));
+    case "OPEN_QUOTE":
+      return withComposerLock(async () => {
+        const box = await openQuoteComposer();
+        if (!box) return { opened: false, reason: "没有打开引用撰写框。" };
+        const text = String(message.payload?.text || "");
+        if (text) fillBox(box, text);
+        return { opened: true, filled: Boolean(text) };
+      });
+    default:
+      throw new Error("未知页面请求");
+  }
+}
+})();

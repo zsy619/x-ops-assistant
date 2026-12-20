@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="system">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>大模型接口设置</title>
+    <link rel="stylesheet" href="../styles/tokens.css" />
+    <link rel="stylesheet" href="./options.css" />
+  </head>
+  <body>
+    <main class="panel">
+      <p class="eyebrow">设置</p>
+      <h1>大模型接口</h1>
+      <p class="lead">插件通过 OpenAI 兼容的 <code>/chat/completions</code> 调用你自己的模型服务。Key 只存在本机 Chrome 存储里。</p>
+
+      <label class="field">
+        <span>服务商预设</span>
+        <select id="provider"></select>
+      </label>
+
+      <label class="field">
+        <span>接口地址 Base URL</span>
+        <input id="baseUrl" type="url" placeholder="https://api.openai.com/v1" />
+      </label>
+
+      <label class="field">
+        <span>API Key</span>
+        <input id="apiKey" type="password" placeholder="sk-..." autocomplete="off" />
+      </label>
+
+      <label class="field">
+        <span>模型名</span>
+        <input id="model" type="text" placeholder="gpt-4o-mini" />
+      </label>
+
+      <label class="field">
+        <span>Temperature</span>
+        <input id="temperature" type="number" min="0" max="2" step="0.1" />
+      </label>
+      <label class="field">
+        <span>发帖额度</span>
+        <select id="postLimit">
+          <option value="280">免费 280</option>
+          <option value="25000">Premium 长帖 25000</option>
+        </select>
+      </label>
+
+      <div class="row">
+        <button id="saveBtn" type="button">保存并授权接口</button>
+        <button id="testBtn" class="outlined" type="button">测试连接</button>
+      </div>
+      <p id="status" class="status">保存后即可在侧栏生成草稿。</p>
+    </main>
+    <script type="module" src="./options.js"></script>
+  </body>
+</html>
