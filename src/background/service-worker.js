@@ -6,6 +6,7 @@ import {
   loadSettings,
   originFromBaseUrl,
   removeBookmark,
+  updateBookmark,
   removeLibraryItem,
   saveBookmark,
   saveLibraryItem,
@@ -77,6 +78,8 @@ async function handleMessage(message) {
       return saveBookmark(message.payload || {});
     case "REMOVE_BOOKMARK":
       return removeBookmark(message.payload?.id);
+    case "UPDATE_BOOKMARK":
+      return updateBookmark(message.payload?.id, message.payload?.patch || {});
     case "SEARCH_X":
       return searchX(message.payload || {});
     case "OPEN_URL":

@@ -107,6 +107,13 @@ export async function removeBookmark(id) {
   return next;
 }
 
+export async function updateBookmark(id, patch = {}) {
+  const bookmarks = await loadBookmarks();
+  const next = bookmarks.map((item) => (item.id === id ? { ...item, ...patch, id: item.id } : item));
+  await chrome.storage.local.set({ [BOOKMARKS_KEY]: next });
+  return next;
+}
+
 export async function loadDraftHistory() {
   const data = await chrome.storage.local.get(DRAFTS_KEY);
   return Array.isArray(data[DRAFTS_KEY]) ? data[DRAFTS_KEY] : [];
