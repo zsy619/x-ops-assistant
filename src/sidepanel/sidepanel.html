@@ -8,6 +8,8 @@
     <link rel="stylesheet" href="./sidepanel.css" />
   </head>
   <body data-view="post" data-draft="empty">
+    <a class="skip-link" href="#output">跳到草稿</a>
+
     <header class="app-header">
       <div class="brand">
         <span class="logo" aria-hidden="true">X</span>
@@ -25,25 +27,45 @@
     </header>
 
     <nav class="tabs" id="tabBar" role="tablist" aria-label="工作区分页">
-      <button type="button" role="tab" data-tab="post" class="active" aria-selected="true">当前帖</button>
-      <button type="button" role="tab" data-tab="replies" aria-selected="false">评论</button>
-      <button type="button" role="tab" data-tab="similar" aria-selected="false">同类</button>
-      <button type="button" role="tab" data-tab="library" aria-selected="false">素材</button>
-      <button type="button" role="tab" data-tab="ops" aria-selected="false">运营</button>
+      <button type="button" role="tab" data-tab="post" class="active" aria-selected="true" aria-controls="pane-post">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v2H5V5zm0 6h14v2H5v-2zm0 6h9v2H5v-2z"/></svg>
+        <span>当前帖</span>
+      </button>
+      <button type="button" role="tab" data-tab="replies" aria-selected="false" aria-controls="pane-replies">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v11H8l-4 4V4zm2 3v2h12V7H6zm0 4v2h8v-2H6z"/></svg>
+        <span>评论</span>
+      </button>
+      <button type="button" role="tab" data-tab="similar" aria-selected="false" aria-controls="pane-similar">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zm0 2a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9zm6.2 10.1 3.6 3.6-1.4 1.4-3.6-3.6 1.4-1.4z"/></svg>
+        <span>同类</span>
+      </button>
+      <button type="button" role="tab" data-tab="library" aria-selected="false" aria-controls="pane-library">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10a1 1 0 0 1 1 1v17l-6-3.2L6 21V4a1 1 0 0 1 1-1z"/></svg>
+        <span>素材</span>
+      </button>
+      <button type="button" role="tab" data-tab="ops" aria-selected="false" aria-controls="pane-ops">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19h3V10H5v9zm5.5 0h3V5h-3v14zM16 19h3v-6h-3v6z"/></svg>
+        <span>运营</span>
+      </button>
     </nav>
 
-    <section class="context-strip">
+    <div id="setupBanner" class="banner" hidden>
+      <span>还没有配置模型。先打开设置，保存接口后再生成草稿。</span>
+      <button id="setupBannerBtn" class="text-btn" type="button">去设置</button>
+    </div>
+
+    <section class="context-strip" aria-labelledby="contextMeta">
       <div class="context-top">
-        <p id="contextMeta" class="meta">打开 x.com 后读取当前帖</p>
+        <p id="contextMeta" class="identity">打开 x.com 后读取当前帖</p>
         <div class="context-tools">
           <button id="backToPost" class="text-btn" type="button" hidden>回到当前帖</button>
           <button id="refreshContext" class="text-btn" type="button">刷新</button>
         </div>
       </div>
-      <p id="metrics" class="metrics"></p>
+      <div id="metrics" class="metric-row" aria-live="polite"></div>
       <pre id="contextBody" class="context" title="点击展开或收起正文">还没有读到页面内容。</pre>
       <div class="context-actions">
-        <button id="analyzeBtn" class="tonal" type="button">分析</button>
+        <button id="analyzeBtn" type="button">分析</button>
         <button id="recreateBtn" class="tonal" type="button">二创</button>
         <button id="bookmarkBtn" class="outlined" type="button">收藏</button>
       </div>
@@ -64,18 +86,21 @@
       <p id="watchMeta" class="metrics"></p>
     </section>
 
-    <section class="prefs-bar">
-      <input id="instruction" type="text" placeholder="补充要求，例如：更口语、保留数据、面向开发者" />
+    <section class="prefs-bar" aria-label="写作设置">
+      <label class="field">
+        <span>补充要求</span>
+        <input id="instruction" type="text" placeholder="例如：更口语、保留数据、面向开发者" />
+      </label>
       <div class="prefs-row">
         <label class="inline">
-          语言
+          <span>语言</span>
           <select id="language">
             <option value="zh">中文</option>
             <option value="en">English</option>
           </select>
         </label>
         <label class="inline">
-          语气
+          <span>语气</span>
           <select id="tone">
             <option value="builder">做事的人</option>
             <option value="brief">短硬</option>
@@ -86,30 +111,32 @@
     </section>
 
     <div class="scroll">
-      <section class="pane active" data-pane="post" role="tabpanel">
+      <section class="pane active" id="pane-post" data-pane="post" role="tabpanel">
         <div class="section-head">
-          <h2>创作工具</h2>
-          <p class="meta">先生成草稿，确认后再发送</p>
+          <div>
+            <h2>创作工具</h2>
+            <p class="meta">先生成草稿，确认后再发送</p>
+          </div>
         </div>
         <div class="tool-group">
-          <div class="tool-card">
-            <p class="group-label">改稿</p>
+          <section class="tool-card" aria-labelledby="editTools">
+            <p id="editTools" class="group-label">改稿</p>
             <div class="actions" id="actionGrid">
               <button class="tonal" data-action="rewrite" type="button">改写</button>
               <button class="tonal" data-action="shorten" type="button">缩短</button>
               <button class="tonal" data-action="thread" type="button">扩成线程</button>
             </div>
-          </div>
-          <div class="tool-card">
-            <p class="group-label">发布</p>
+          </section>
+          <section class="tool-card" aria-labelledby="publishTools">
+            <p id="publishTools" class="group-label">发布</p>
             <div class="actions">
               <button class="tonal" data-action="quote" type="button">引用评语</button>
               <button class="tonal" data-action="post" type="button">写新帖</button>
               <button class="tonal" data-action="check" type="button">发布检查</button>
             </div>
-          </div>
-          <div class="tool-card">
-            <p class="group-label">再加工</p>
+          </section>
+          <section class="tool-card" aria-labelledby="refineTools">
+            <p id="refineTools" class="group-label">再加工</p>
             <div class="actions">
               <button class="tonal" data-action="translate" type="button">翻译</button>
               <button class="tonal" data-action="hook" type="button">钩子</button>
@@ -118,137 +145,203 @@
               <button class="tonal" data-action="brand" type="button">品牌口吻</button>
               <button class="tonal" data-action="headlines" type="button">备选首句</button>
             </div>
-          </div>
+          </section>
         </div>
       </section>
 
-      <section class="pane" data-pane="replies" role="tabpanel">
+      <section class="pane" id="pane-replies" data-pane="replies" role="tabpanel">
         <div class="section-head">
           <h2>相关评论</h2>
-          <span id="replyCount" class="meta">0 条</span>
+          <span id="replyCount" class="assist-chip">0 条</span>
         </div>
         <div class="search-row">
-          <input id="replyFilter" type="search" placeholder="筛选评论作者或内容" />
-          <select id="replySort">
-            <option value="default">默认顺序</option>
-            <option value="likes">按喜欢</option>
-            <option value="length">按长度</option>
-            <option value="time">按时间</option>
-            <option value="author">只看原帖作者</option>
-          </select>
+          <label class="field grow">
+            <span>筛选评论</span>
+            <input id="replyFilter" type="search" placeholder="作者或内容" />
+          </label>
+          <label class="field">
+            <span>排序</span>
+            <select id="replySort">
+              <option value="default">默认顺序</option>
+              <option value="likes">按喜欢</option>
+              <option value="length">按长度</option>
+              <option value="time">按时间</option>
+              <option value="author">只看原帖作者</option>
+            </select>
+          </label>
         </div>
-        <div class="actions">
-          <button id="mentionScanBtn" class="tonal" type="button">提及分类</button>
-          <button class="tonal" data-action="digest" type="button">评论摘要</button>
-          <button class="tonal" data-action="faq" type="button">提取 FAQ</button>
-          <button class="tonal" data-action="dissent" type="button">反对意见</button>
-          <button class="tonal" data-action="facts" type="button">补充事实</button>
-        </div>
+        <section class="tool-card">
+          <p class="group-label">评论分析</p>
+          <div class="actions">
+            <button id="mentionScanBtn" class="tonal" type="button">提及分类</button>
+            <button class="tonal" data-action="digest" type="button">评论摘要</button>
+            <button class="tonal" data-action="faq" type="button">提取 FAQ</button>
+            <button class="tonal" data-action="dissent" type="button">反对意见</button>
+            <button class="tonal" data-action="facts" type="button">补充事实</button>
+          </div>
+        </section>
         <div id="replyList" class="list"></div>
         <button id="genReplyBtn" class="primary-block" type="button">AI 生成评论</button>
         <p class="group-label drafts-label">评论草稿</p>
         <div id="replyDrafts" class="chips"></div>
       </section>
 
-      <section class="pane" data-pane="similar" role="tabpanel">
+      <section class="pane" id="pane-similar" data-pane="similar" role="tabpanel">
         <div class="section-head">
-          <h2>同类帖</h2>
+          <div>
+            <h2>同类帖</h2>
+            <p class="meta">可多选标签后组合查询</p>
+          </div>
           <button id="keywordBtn" class="text-btn" type="button">重新生成</button>
         </div>
-        <div id="keywordChips" class="chips"></div>
-        <div class="search-mode" id="searchMode" role="group" aria-label="组合方式">
+        <div id="keywordChips" class="chips filter-chips"></div>
+        <div class="segmented" id="searchMode" role="group" aria-label="组合方式">
           <button type="button" data-search-mode="and" class="active">同时包含</button>
           <button type="button" data-search-mode="or">任一包含</button>
         </div>
-        <div class="search-mode" id="searchTabMode" role="group" aria-label="结果排序">
+        <div class="segmented" id="searchTabMode" role="group" aria-label="结果排序">
           <button type="button" data-search-tab="live" class="active">最新</button>
           <button type="button" data-search-tab="top">热门</button>
         </div>
-        <p id="searchComposeHint" class="meta">可多选标签。同时包含要求全部命中，任一包含会扩大结果。</p>
-        <div class="search-row">
-          <input id="searchInput" type="search" placeholder="多选标签，或手动输入组合词" />
+        <p id="searchComposeHint" class="meta">同时包含要求全部命中，任一包含会扩大结果。</p>
+        <div class="search-row search-primary">
+          <label class="field grow">
+            <span>搜索词</span>
+            <input id="searchInput" type="search" placeholder="多选标签，或手动输入组合词" />
+          </label>
           <button id="searchBtn" type="button">搜索</button>
         </div>
-        <div class="search-row">
-          <input id="excludeInput" type="text" placeholder="排除词，空格分隔" />
-          <button id="authorSearchBtn" class="outlined" type="button">只搜作者</button>
-        </div>
-        <div class="search-row">
+        <div class="chip-actions">
           <button id="ownSearchBtn" class="outlined" type="button">自己的帖</button>
+          <button id="authorSearchBtn" class="outlined" type="button">只搜作者</button>
           <button id="questionSearchBtn" class="outlined" type="button">提问帖</button>
           <button id="cashSearchBtn" class="outlined" type="button">现金标签</button>
           <button id="competitorSearchBtn" class="outlined" type="button">竞品账号</button>
           <button id="spacesSearchBtn" class="outlined" type="button">Spaces</button>
         </div>
-        <div class="search-row">
-          <input id="minRetweetsInput" type="number" min="0" placeholder="最少转发" />
-          <input id="minRepliesInput" type="number" min="0" placeholder="最少回复" />
-        </div>
-        <div class="search-row">
-          <input id="withinTimeInput" type="text" placeholder="最近时段，如 7d" />
-          <input id="urlHostInput" type="text" placeholder="域名，如 github.com" />
-        </div>
-        <div class="search-row">
-          <input id="mentionInput" type="text" placeholder="提及账号 @handle" />
-          <input id="toHandleInput" type="text" placeholder="回复对象 @handle" />
-        </div>
-        <div class="search-row">
-          <input id="listInput" type="text" placeholder="列表 id 或 owner/slug" />
-        </div>
-        <div class="search-row">
-          <label class="inline"><input id="verifiedInput" type="checkbox" /> 认证账号</label>
-          <label class="inline"><input id="followsInput" type="checkbox" /> 仅关注的人</label>
-          <label class="inline"><input id="engagementInput" type="checkbox" /> 有互动</label>
-          <label class="inline"><input id="safeInput" type="checkbox" /> 排除敏感</label>
-        </div>
-        <div class="search-row">
-          <input id="langInput" type="text" placeholder="语言 lang，如 zh" />
-          <input id="minFavesInput" type="number" min="0" placeholder="最少喜欢" />
-        </div>
-        <div class="search-row">
-          <input id="sinceInput" type="date" />
-          <input id="untilInput" type="date" />
-        </div>
-        <div class="search-row">
-          <select id="replyFilterSearch">
-            <option value="">回复不限</option>
-            <option value="exclude">只要原帖</option>
-            <option value="only">只要回复</option>
-          </select>
-          <select id="mediaFilterSearch">
-            <option value="">媒体不限</option>
-            <option value="images">只要图片</option>
-            <option value="videos">只要视频</option>
-            <option value="gifs">只要 GIF</option>
-            <option value="links">只要链接</option>
-            <option value="quotes">只要引用</option>
-            <option value="spaces">只要 Spaces</option>
-          </select>
-        </div>
-        <div class="search-row">
+        <details class="advanced-filters">
+          <summary>高级筛选</summary>
+          <div class="search-row">
+            <label class="field grow">
+              <span>排除词</span>
+              <input id="excludeInput" type="text" placeholder="空格分隔" />
+            </label>
+          </div>
+          <div class="search-row">
+            <label class="field grow">
+              <span>语言</span>
+              <input id="langInput" type="text" placeholder="如 zh" />
+            </label>
+            <label class="field grow">
+              <span>最少喜欢</span>
+              <input id="minFavesInput" type="number" min="0" placeholder="0" />
+            </label>
+          </div>
+          <div class="search-row">
+            <label class="field grow">
+              <span>最少转发</span>
+              <input id="minRetweetsInput" type="number" min="0" placeholder="0" />
+            </label>
+            <label class="field grow">
+              <span>最少回复</span>
+              <input id="minRepliesInput" type="number" min="0" placeholder="0" />
+            </label>
+          </div>
+          <div class="search-row">
+            <label class="field grow">
+              <span>起始日期</span>
+              <input id="sinceInput" type="date" />
+            </label>
+            <label class="field grow">
+              <span>结束日期</span>
+              <input id="untilInput" type="date" />
+            </label>
+          </div>
+          <div class="search-row">
+            <label class="field grow">
+              <span>最近时段</span>
+              <input id="withinTimeInput" type="text" placeholder="如 7d 或 12h" />
+            </label>
+            <label class="field grow">
+              <span>域名</span>
+              <input id="urlHostInput" type="text" placeholder="如 github.com" />
+            </label>
+          </div>
+          <div class="search-row">
+            <label class="field grow">
+              <span>提及账号</span>
+              <input id="mentionInput" type="text" placeholder="@handle" />
+            </label>
+            <label class="field grow">
+              <span>回复对象</span>
+              <input id="toHandleInput" type="text" placeholder="@handle" />
+            </label>
+          </div>
+          <div class="search-row">
+            <label class="field grow">
+              <span>列表</span>
+              <input id="listInput" type="text" placeholder="list id 或 owner/slug" />
+            </label>
+          </div>
+          <div class="search-row">
+            <label class="field grow">
+              <span>回复范围</span>
+              <select id="replyFilterSearch">
+                <option value="">回复不限</option>
+                <option value="exclude">只要原帖</option>
+                <option value="only">只要回复</option>
+              </select>
+            </label>
+            <label class="field grow">
+              <span>媒体</span>
+              <select id="mediaFilterSearch">
+                <option value="">媒体不限</option>
+                <option value="images">只要图片</option>
+                <option value="videos">只要视频</option>
+                <option value="gifs">只要 GIF</option>
+                <option value="links">只要链接</option>
+                <option value="quotes">只要引用</option>
+                <option value="spaces">只要 Spaces</option>
+              </select>
+            </label>
+          </div>
+          <div class="check-row">
+            <label><input id="verifiedInput" type="checkbox" /> 认证账号</label>
+            <label><input id="followsInput" type="checkbox" /> 仅关注的人</label>
+            <label><input id="engagementInput" type="checkbox" /> 有互动</label>
+            <label><input id="safeInput" type="checkbox" /> 排除敏感</label>
+          </div>
+        </details>
+        <div class="chip-actions">
           <button id="saveSearchBtn" class="outlined" type="button">保存搜索</button>
           <button id="quoteSearchBtn" class="outlined" type="button">搜引用讨论</button>
           <button id="conversationSearchBtn" class="outlined" type="button">搜整串对话</button>
           <button id="advancedSearchBtn" class="outlined" type="button">高级搜索</button>
         </div>
-        <div id="savedSearchChips" class="chips"></div>
+        <div id="savedSearchChips" class="chips filter-chips"></div>
         <button id="reloadSearch" class="outlined reload-search" type="button">读取搜索结果</button>
         <div id="searchList" class="list"></div>
       </section>
 
-      <section class="pane" data-pane="library" role="tabpanel">
+      <section class="pane" id="pane-library" data-pane="library" role="tabpanel">
         <div class="section-head">
           <h2>已收藏</h2>
           <button id="reloadBookmarks" class="text-btn" type="button">刷新</button>
         </div>
-        <input id="bookmarkFilter" type="search" placeholder="搜索收藏" />
-        <select id="bookmarkStatusFilter">
-          <option value="">全部状态</option>
-          <option value="待回复">待回复</option>
-          <option value="待二创">待二创</option>
-          <option value="已处理">已处理</option>
-        </select>
-        <div class="search-row">
+        <label class="field">
+          <span>搜索收藏</span>
+          <input id="bookmarkFilter" type="search" placeholder="作者、正文、备注或标签" />
+        </label>
+        <label class="field">
+          <span>处理状态</span>
+          <select id="bookmarkStatusFilter">
+            <option value="">全部状态</option>
+            <option value="待回复">待回复</option>
+            <option value="待二创">待二创</option>
+            <option value="已处理">已处理</option>
+          </select>
+        </label>
+        <div class="chip-actions">
           <button id="bookmarkTopicBtn" class="outlined" type="button">从收藏生成选题</button>
           <button id="bookmarkSentenceBtn" class="outlined" type="button">提取可复用句子</button>
           <button id="bookmarkSignalBtn" class="outlined" type="button">高收藏选题</button>
@@ -260,13 +353,19 @@
           <button id="reloadLibrary" class="text-btn" type="button">刷新</button>
         </div>
         <div class="search-row">
-          <input id="libraryFilter" type="search" placeholder="搜索素材" />
-          <input id="libraryTagInput" type="text" placeholder="入库标签" />
-          <button id="exportLibraryBtn" class="outlined" type="button">导出</button>
-          <button id="importLibraryBtn" class="outlined" type="button">导入</button>
-          <input id="importLibraryFile" type="file" accept="application/json" hidden />
+          <label class="field grow">
+            <span>搜索素材</span>
+            <input id="libraryFilter" type="search" placeholder="关键词" />
+          </label>
+          <label class="field grow">
+            <span>入库标签</span>
+            <input id="libraryTagInput" type="text" placeholder="可选" />
+          </label>
         </div>
-        <div class="search-row">
+        <div class="chip-actions">
+          <button id="exportLibraryBtn" class="outlined" type="button">导出素材</button>
+          <button id="importLibraryBtn" class="outlined" type="button">导入素材</button>
+          <input id="importLibraryFile" type="file" accept="application/json" hidden />
           <button id="exportBookmarksBtn" class="outlined" type="button">导出收藏</button>
           <button id="importBookmarksBtn" class="outlined" type="button">导入收藏</button>
           <input id="importBookmarksFile" type="file" accept="application/json" hidden />
@@ -274,53 +373,63 @@
         <div id="library" class="library"></div>
       </section>
 
-      <section class="pane" data-pane="ops" role="tabpanel">
+      <section class="pane" id="pane-ops" data-pane="ops" role="tabpanel">
         <div class="section-head">
-          <h2>运营台</h2>
-          <p class="meta">本地检查、草稿历史和今日清单</p>
+          <div>
+            <h2>运营台</h2>
+            <p class="meta">本地检查、草稿历史和今日清单</p>
+          </div>
         </div>
-        <div class="actions">
-          <button id="localCheckBtn" class="tonal" type="button">本地检查</button>
-          <button id="undoDraftBtn" class="tonal" type="button">撤销草稿</button>
-          <button id="splitThreadBtn" class="tonal" type="button">拆线程</button>
-          <button id="compareDraftBtn" class="tonal" type="button">对照原帖</button>
-          <button id="watchBtn" class="tonal" type="button">记下现场</button>
-          <button id="extractBtn" class="tonal" type="button">提取实体</button>
-          <button id="lengthAdviceBtn" class="tonal" type="button">长度建议</button>
-          <button id="normalizeThreadBtn" class="tonal" type="button">规范线程编号</button>
-          <button id="utmBtn" class="tonal" type="button">补 UTM</button>
-          <button id="safetyScanBtn" class="tonal" type="button">安全扫描</button>
-          <button id="mediaCheckBtn" class="tonal" type="button">媒体检查</button>
-          <button id="shareBtn" class="tonal" type="button">互动占比</button>
-          <button id="metricNoteBtn" class="tonal" type="button">指标说明</button>
-          <button id="baselineBtn" class="tonal" type="button">观察基线</button>
-          <button id="exportWatchBtn" class="tonal" type="button">导出观察</button>
-          <button id="exportAnalysisBtn" class="tonal" type="button">导出分析</button>
-          <button id="homePostsBtn" class="tonal" type="button">可见帖</button>
-          <button id="mentionQueueBtn" class="tonal" type="button">提及入清单</button>
-        </div>
+        <section class="tool-card">
+          <p class="group-label">检查与整理</p>
+          <div class="actions">
+            <button id="localCheckBtn" class="tonal" type="button">本地检查</button>
+            <button id="undoDraftBtn" class="tonal" type="button">撤销草稿</button>
+            <button id="splitThreadBtn" class="tonal" type="button">拆线程</button>
+            <button id="compareDraftBtn" class="tonal" type="button">对照原帖</button>
+            <button id="normalizeThreadBtn" class="tonal" type="button">规范线程编号</button>
+            <button id="lengthAdviceBtn" class="tonal" type="button">长度建议</button>
+            <button id="utmBtn" class="tonal" type="button">补 UTM</button>
+            <button id="safetyScanBtn" class="tonal" type="button">安全扫描</button>
+            <button id="mediaCheckBtn" class="tonal" type="button">媒体检查</button>
+          </div>
+        </section>
+        <section class="tool-card">
+          <p class="group-label">观察与导出</p>
+          <div class="actions">
+            <button id="watchBtn" class="tonal" type="button">记下现场</button>
+            <button id="extractBtn" class="tonal" type="button">提取实体</button>
+            <button id="shareBtn" class="tonal" type="button">互动占比</button>
+            <button id="metricNoteBtn" class="tonal" type="button">指标说明</button>
+            <button id="baselineBtn" class="tonal" type="button">观察基线</button>
+            <button id="exportWatchBtn" class="tonal" type="button">导出观察</button>
+            <button id="exportAnalysisBtn" class="tonal" type="button">导出分析</button>
+            <button id="homePostsBtn" class="tonal" type="button">可见帖</button>
+            <button id="mentionQueueBtn" class="tonal" type="button">提及入清单</button>
+          </div>
+        </section>
+        <section class="tool-card">
+          <p class="group-label">打开 X 页面</p>
+          <div class="chip-actions" id="surfaceGrid">
+            <button class="outlined" data-surface="mentions" type="button">提及</button>
+            <button class="outlined" data-surface="bookmarks" type="button">收藏页</button>
+            <button class="outlined" data-surface="lists" type="button">列表</button>
+            <button class="outlined" data-surface="analytics" type="button">分析</button>
+            <button class="outlined" data-surface="explore" type="button">探索</button>
+            <button class="outlined" data-surface="grok" type="button">Grok</button>
+            <button class="outlined" data-surface="home" type="button">首页</button>
+            <button class="outlined" data-surface="premium" type="button">Premium</button>
+            <button class="outlined" data-surface="privacy" type="button">隐私</button>
+            <button class="outlined" data-surface="security" type="button">安全</button>
+            <button class="outlined" data-surface="notifications" type="button">通知</button>
+            <button class="outlined" data-surface="trends" type="button">趋势</button>
+            <button class="outlined" data-surface="messagesSettings" type="button">消息设置</button>
+            <button class="outlined" data-surface="notificationSettings" type="button">通知设置</button>
+            <button class="outlined" data-surface="creatorStudio" type="button">创作者</button>
+            <button class="outlined" data-surface="monetization" type="button">收益说明</button>
+          </div>
+        </section>
         <div id="visiblePostList" class="list"></div>
-        <div class="section-head library-head">
-          <h2>打开 X 页面</h2>
-        </div>
-        <div class="actions" id="surfaceGrid">
-          <button class="outlined" data-surface="mentions" type="button">提及</button>
-          <button class="outlined" data-surface="bookmarks" type="button">收藏页</button>
-          <button class="outlined" data-surface="lists" type="button">列表</button>
-          <button class="outlined" data-surface="analytics" type="button">分析</button>
-          <button class="outlined" data-surface="explore" type="button">探索</button>
-          <button class="outlined" data-surface="grok" type="button">Grok</button>
-          <button class="outlined" data-surface="home" type="button">首页</button>
-          <button class="outlined" data-surface="premium" type="button">Premium</button>
-          <button class="outlined" data-surface="privacy" type="button">隐私</button>
-          <button class="outlined" data-surface="security" type="button">安全</button>
-          <button class="outlined" data-surface="notifications" type="button">通知</button>
-          <button class="outlined" data-surface="trends" type="button">趋势</button>
-          <button class="outlined" data-surface="messagesSettings" type="button">消息设置</button>
-          <button class="outlined" data-surface="notificationSettings" type="button">通知设置</button>
-          <button class="outlined" data-surface="creatorStudio" type="button">创作者</button>
-          <button class="outlined" data-surface="monetization" type="button">收益说明</button>
-        </div>
         <div id="opsInsight" class="list"></div>
         <div class="section-head library-head">
           <h2>草稿历史</h2>
@@ -338,28 +447,40 @@
           <h2>功能目录</h2>
         </div>
         <div class="search-row">
-          <select id="featureDomain"></select>
-          <select id="featureStatus">
-            <option value="">全部状态</option>
-            <option value="已有">已有</option>
-            <option value="本轮">本轮</option>
-            <option value="后续">后续</option>
-            <option value="平台">平台</option>
-          </select>
+          <label class="field grow">
+            <span>领域</span>
+            <select id="featureDomain"></select>
+          </label>
+          <label class="field grow">
+            <span>状态</span>
+            <select id="featureStatus">
+              <option value="">全部状态</option>
+              <option value="已有">已有</option>
+              <option value="本轮">本轮</option>
+              <option value="后续">后续</option>
+              <option value="平台">平台</option>
+            </select>
+          </label>
         </div>
-        <input id="featureFilter" type="search" placeholder="检索 1000 个运营功能点" />
+        <label class="field">
+          <span>检索功能点</span>
+          <input id="featureFilter" type="search" placeholder="检索 1000 个运营功能点" />
+        </label>
         <p id="featureCount" class="meta"></p>
         <div id="featureList" class="list"></div>
       </section>
     </div>
 
-    <section class="composer">
+    <section class="composer" aria-labelledby="draftHeading">
       <div class="composer-head">
-        <h2>草稿</h2>
+        <h2 id="draftHeading">草稿</h2>
         <span id="modelMeta" class="meta"></span>
-        <span id="charCount" class="meta"></span>
+        <span id="charCount" class="assist-chip"></span>
       </div>
-      <textarea id="output" rows="3" placeholder="生成结果会出现在这里。你可以改完再发送。"></textarea>
+      <label class="field composer-field">
+        <span class="sr-only">草稿正文</span>
+        <textarea id="output" rows="3" placeholder="生成结果会出现在这里。你可以改完再发送。"></textarea>
+      </label>
       <div class="composer-actions">
         <button id="copyBtn" class="text-btn" type="button">复制</button>
         <button id="fillReplyBtn" class="outlined act-reply" type="button">填入回复</button>
@@ -369,21 +490,13 @@
         <button id="sendReplyBtn" class="act-reply" type="button">发送评论</button>
         <button id="sendPostBtn" class="act-post" type="button">发送改写</button>
       </div>
-      <p id="hint" class="hint">发送和收藏都要确认后才会执行。</p>
+      <p id="hint" class="hint" role="status" aria-live="polite">发送和收藏都要确认后才会执行。</p>
     </section>
+    <div id="snackbar" class="snackbar" hidden role="status" aria-live="polite"></div>
 
     <div id="busyOverlay" class="busy-overlay" hidden role="status" aria-live="polite" aria-busy="true">
       <div class="busy-stage">
-        <div class="busy-orbit" aria-hidden="true">
-          <span class="busy-glow"></span>
-          <span class="busy-ring busy-ring-a"></span>
-          <span class="busy-ring busy-ring-b"></span>
-          <span class="busy-ring busy-ring-c"></span>
-          <span class="busy-core"></span>
-          <span class="busy-spark busy-spark-a"></span>
-          <span class="busy-spark busy-spark-b"></span>
-          <span class="busy-spark busy-spark-c"></span>
-        </div>
+        <div class="busy-progress" aria-hidden="true"></div>
         <p id="busyTitle" class="busy-title">正在生成…</p>
         <p class="busy-sub">模型起草中，完成后会写入草稿</p>
       </div>
@@ -413,44 +526,53 @@
           </button>
         </div>
         <p class="dialog-lead">模型接口和外观都在这里改。Key 只存在本机。</p>
-        <div class="theme-switch" id="themeSwitch">
-          <button type="button" data-theme-choice="light">浅色</button>
-          <button type="button" data-theme-choice="dark">深色</button>
-          <button type="button" data-theme-choice="system" class="active">系统</button>
-        </div>
-        <label class="field">
-          <span>服务商预设</span>
-          <select id="settingsProvider"></select>
-        </label>
-        <label class="field">
-          <span>接口地址 Base URL</span>
-          <input id="settingsBaseUrl" type="url" placeholder="https://api.minimax.cn/v1" />
-        </label>
-        <label class="field">
-          <span>API Key</span>
-          <input id="settingsApiKey" type="password" placeholder="sk-..." autocomplete="off" />
-        </label>
-        <label class="field">
-          <span>模型名</span>
-          <input id="settingsModel" type="text" placeholder="MiniMax-M3.1-Flash" />
-        </label>
-        <label class="field">
-          <span>Temperature</span>
-          <input id="settingsTemperature" type="number" min="0" max="2" step="0.1" />
-        </label>
-        <label class="field">
-          <span>发帖额度</span>
-          <select id="settingsPostLimit">
-            <option value="280">免费 280</option>
-            <option value="25000">Premium 长帖 25000</option>
-          </select>
-        </label>
+        <section class="settings-block">
+          <p class="group-label">外观</p>
+          <div class="segmented" id="themeSwitch" role="group" aria-label="外观">
+            <button type="button" data-theme-choice="light">浅色</button>
+            <button type="button" data-theme-choice="dark">深色</button>
+            <button type="button" data-theme-choice="system" class="active">系统</button>
+          </div>
+        </section>
+        <section class="settings-block">
+          <p class="group-label">模型接口</p>
+          <label class="field">
+            <span>服务商预设</span>
+            <select id="settingsProvider"></select>
+          </label>
+          <label class="field">
+            <span>接口地址 Base URL</span>
+            <input id="settingsBaseUrl" type="url" placeholder="https://api.minimax.cn/v1" />
+          </label>
+          <label class="field">
+            <span>API Key</span>
+            <input id="settingsApiKey" type="password" placeholder="sk-..." autocomplete="off" />
+          </label>
+          <label class="field">
+            <span>模型名</span>
+            <input id="settingsModel" type="text" placeholder="MiniMax-M3.1-Flash" />
+          </label>
+          <label class="field">
+            <span>Temperature</span>
+            <input id="settingsTemperature" type="number" min="0" max="2" step="0.1" />
+          </label>
+        </section>
+        <section class="settings-block">
+          <p class="group-label">发布额度</p>
+          <label class="field">
+            <span>发帖额度</span>
+            <select id="settingsPostLimit">
+              <option value="280">免费 280</option>
+              <option value="25000">Premium 长帖 25000</option>
+            </select>
+          </label>
+        </section>
         <div class="dialog-actions">
           <button id="settingsTestBtn" class="text-btn" type="button">测试连接</button>
           <button id="settingsSaveBtn" type="button">保存</button>
         </div>
         <p id="settingsStatus" class="meta">保存后即可在侧栏生成草稿。</p>
-        <p id="appVersion" class="meta">v0.10.0</p>
+        <p id="appVersion" class="meta">v0.12.1</p>
       </section>
     </div>
 

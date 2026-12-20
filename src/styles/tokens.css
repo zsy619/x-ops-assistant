@@ -122,9 +122,9 @@
   --gap: var(--space-2);
 
   --btn-h: 40px;
-  --btn-h-primary: 40px;
-  --tab-h: 48px;
-  --field-h: 40px;
+  --btn-h-primary: 48px;
+  --tab-h: 56px;
+  --field-h: 48px;
   --header-h: 64px;
   --search-h: 40px;
   --icon-btn: 40px;
