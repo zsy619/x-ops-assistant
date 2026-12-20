@@ -716,8 +716,8 @@ export const FEATURE_CATALOG = [
     "id": 91,
     "domain": "compose",
     "domainName": "发帖编辑",
-    "name": "生成备选首句",
-    "status": "已有"
+    "name": "检查第一行是否具体",
+    "status": "本轮"
   },
   {
     "id": 92,
@@ -765,8 +765,8 @@ export const FEATURE_CATALOG = [
     "id": 98,
     "domain": "compose",
     "domainName": "发帖编辑",
-    "name": "发布前本地检查",
-    "status": "已有"
+    "name": "发布前本地检查含首行与结构",
+    "status": "本轮"
   },
   {
     "id": 99,
@@ -969,7 +969,7 @@ export const FEATURE_CATALOG = [
     "domain": "reply",
     "domainName": "回复对话",
     "name": "识别隐藏回复",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 128,
@@ -1235,7 +1235,7 @@ export const FEATURE_CATALOG = [
     "domain": "engage",
     "domainName": "互动动作",
     "name": "确认后发送引用",
-    "status": "本轮"
+    "status": "后续"
   },
   {
     "id": 166,
@@ -1424,7 +1424,7 @@ export const FEATURE_CATALOG = [
     "domain": "engage",
     "domainName": "互动动作",
     "name": "把低互动但高信息帖收入素材",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 193,
@@ -1682,7 +1682,7 @@ export const FEATURE_CATALOG = [
     "id": 229,
     "domain": "bookmark",
     "domainName": "收藏书签",
-    "name": "从收藏提取可复用句子",
+    "name": "从收藏提取可复用开头",
     "status": "本轮"
   },
   {
@@ -1752,7 +1752,7 @@ export const FEATURE_CATALOG = [
     "id": 239,
     "domain": "bookmark",
     "domainName": "收藏书签",
-    "name": "收藏与喜欢分开统计",
+    "name": "单独计算收藏率",
     "status": "本轮"
   },
   {
@@ -2201,7 +2201,7 @@ export const FEATURE_CATALOG = [
     "domain": "timeline",
     "domainName": "时间线首页",
     "name": "打开正在关注",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 304,
@@ -2243,7 +2243,7 @@ export const FEATURE_CATALOG = [
     "domain": "timeline",
     "domainName": "时间线首页",
     "name": "识别推广帖并跳过",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 310,
@@ -2383,35 +2383,35 @@ export const FEATURE_CATALOG = [
     "domain": "timeline",
     "domainName": "时间线首页",
     "name": "识别信息流广告",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 330,
     "domain": "timeline",
     "domainName": "时间线首页",
     "name": "识别 Spaces 入口卡片",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 331,
     "domain": "timeline",
     "domainName": "时间线首页",
     "name": "识别直播入口卡片",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 332,
     "domain": "timeline",
     "domainName": "时间线首页",
     "name": "识别新闻卡片",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 333,
     "domain": "timeline",
     "domainName": "时间线首页",
     "name": "识别社区入口",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 334,
@@ -2432,7 +2432,7 @@ export const FEATURE_CATALOG = [
     "domain": "timeline",
     "domainName": "时间线首页",
     "name": "首页不做自动点赞",
-    "status": "本轮"
+    "status": "后续"
   },
   {
     "id": 337,
@@ -2446,14 +2446,14 @@ export const FEATURE_CATALOG = [
     "domain": "timeline",
     "domainName": "时间线首页",
     "name": "首页不做无限滚动采集",
-    "status": "本轮"
+    "status": "后续"
   },
   {
     "id": 339,
     "domain": "timeline",
     "domainName": "时间线首页",
     "name": "为你推荐与关注流分开运营",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 340,
@@ -3013,7 +3013,7 @@ export const FEATURE_CATALOG = [
     "domain": "lists",
     "domainName": "列表",
     "name": "把列表帖用作材料",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 420,
@@ -3055,35 +3055,35 @@ export const FEATURE_CATALOG = [
     "domain": "lists",
     "domainName": "列表",
     "name": "用列表追踪竞品",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 426,
     "domain": "lists",
     "domainName": "列表",
     "name": "用列表追踪客户",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 427,
     "domain": "lists",
     "domainName": "列表",
     "name": "用列表追踪记者",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 428,
     "domain": "lists",
     "domainName": "列表",
     "name": "用列表追踪合作方",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 429,
     "domain": "lists",
     "domainName": "列表",
     "name": "用列表追踪行业作者",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 430,
@@ -3111,35 +3111,35 @@ export const FEATURE_CATALOG = [
     "domain": "lists",
     "domainName": "列表",
     "name": "从列表发现新账号",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 434,
     "domain": "lists",
     "domainName": "列表",
     "name": "列表帖生成评论草稿",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 435,
     "domain": "lists",
     "domainName": "列表",
     "name": "列表帖做同类对照",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 436,
     "domain": "lists",
     "domainName": "列表",
     "name": "列表页回到当前帖",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 437,
     "domain": "lists",
     "domainName": "列表",
     "name": "列表页刷新",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 438,
@@ -3153,7 +3153,7 @@ export const FEATURE_CATALOG = [
     "domain": "lists",
     "domainName": "列表",
     "name": "识别列表所有者",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 440,
@@ -3167,7 +3167,7 @@ export const FEATURE_CATALOG = [
     "domain": "lists",
     "domainName": "列表",
     "name": "把高价值列表加入今日清单",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 442,
@@ -3188,28 +3188,28 @@ export const FEATURE_CATALOG = [
     "domain": "lists",
     "domainName": "列表",
     "name": "列表搜索排除转帖噪音",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 445,
     "domain": "lists",
     "domainName": "列表",
     "name": "列表内只看原帖",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 446,
     "domain": "lists",
     "domainName": "列表",
     "name": "列表内只看高互动",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 447,
     "domain": "lists",
     "domainName": "列表",
     "name": "列表内按语言过滤",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 448,
@@ -3230,7 +3230,7 @@ export const FEATURE_CATALOG = [
     "domain": "lists",
     "domainName": "列表",
     "name": "保存常用列表入口",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 451,
@@ -3258,14 +3258,14 @@ export const FEATURE_CATALOG = [
     "domain": "community",
     "domainName": "社区存量",
     "name": "读取社区规则",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 455,
     "domain": "community",
     "domainName": "社区存量",
     "name": "读取社区简介",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 456,
@@ -3328,7 +3328,7 @@ export const FEATURE_CATALOG = [
     "domain": "community",
     "domainName": "社区存量",
     "name": "把社区帖用作材料",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 465,
@@ -3377,35 +3377,35 @@ export const FEATURE_CATALOG = [
     "domain": "community",
     "domainName": "社区存量",
     "name": "社区内容备份到本地",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 472,
     "domain": "community",
     "domainName": "社区存量",
     "name": "社区高价值帖入库",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 473,
     "domain": "community",
     "domainName": "社区存量",
     "name": "社区问答提取 FAQ",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 474,
     "domain": "community",
     "domainName": "社区存量",
     "name": "社区反对意见整理",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 475,
     "domain": "community",
     "domainName": "社区存量",
     "name": "社区规则对照草稿",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 476,
@@ -3426,49 +3426,49 @@ export const FEATURE_CATALOG = [
     "domain": "community",
     "domainName": "社区存量",
     "name": "社区页刷新上下文",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 479,
     "domain": "community",
     "domainName": "社区存量",
     "name": "社区页搜索主题",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 480,
     "domain": "community",
     "domainName": "社区存量",
     "name": "从社区回到当前帖",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 481,
     "domain": "community",
     "domainName": "社区存量",
     "name": "识别社区帖作者",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 482,
     "domain": "community",
     "domainName": "社区存量",
     "name": "识别社区名称",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 483,
     "domain": "community",
     "domainName": "社区存量",
     "name": "复制社区链接",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 484,
     "domain": "community",
     "domainName": "社区存量",
     "name": "复制社区帖链接",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 485,
@@ -3538,7 +3538,7 @@ export const FEATURE_CATALOG = [
     "domain": "community",
     "domainName": "社区存量",
     "name": "社区运营改用列表加搜索",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 495,
@@ -3552,28 +3552,28 @@ export const FEATURE_CATALOG = [
     "domain": "community",
     "domainName": "社区存量",
     "name": "记录社区关停风险",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 497,
     "domain": "community",
     "domainName": "社区存量",
     "name": "导出社区观察笔记",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 498,
     "domain": "community",
     "domainName": "社区存量",
     "name": "社区热点转成选题",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 499,
     "domain": "community",
     "domainName": "社区存量",
     "name": "社区争议转成风险提示",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 500,
@@ -3594,49 +3594,49 @@ export const FEATURE_CATALOG = [
     "domain": "spaces",
     "domainName": "Spaces直播",
     "name": "打开 Space",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 503,
     "domain": "spaces",
     "domainName": "Spaces直播",
     "name": "识别 Space 直播中",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 504,
     "domain": "spaces",
     "domainName": "Spaces直播",
     "name": "识别 Space 已预约",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 505,
     "domain": "spaces",
     "domainName": "Spaces直播",
     "name": "识别 Space 已结束",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 506,
     "domain": "spaces",
     "domainName": "Spaces直播",
     "name": "读取 Space 标题",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 507,
     "domain": "spaces",
     "domainName": "Spaces直播",
     "name": "读取 Space 主持人",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 508,
     "domain": "spaces",
     "domainName": "Spaces直播",
     "name": "读取 Space 听众数",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 509,
@@ -3713,21 +3713,21 @@ export const FEATURE_CATALOG = [
     "domain": "spaces",
     "domainName": "Spaces直播",
     "name": "分享 Space 链接",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 520,
     "domain": "spaces",
     "domainName": "Spaces直播",
     "name": "复制 Space 链接",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 521,
     "domain": "spaces",
     "domainName": "Spaces直播",
     "name": "搜索 Spaces",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 522,
@@ -3741,35 +3741,35 @@ export const FEATURE_CATALOG = [
     "domain": "spaces",
     "domainName": "Spaces直播",
     "name": "把 Space 主题写成预告帖",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 524,
     "domain": "spaces",
     "domainName": "Spaces直播",
     "name": "把 Space 要点写成回顾帖",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 525,
     "domain": "spaces",
     "domainName": "Spaces直播",
     "name": "把 Space 问答整理成 FAQ",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 526,
     "domain": "spaces",
     "domainName": "Spaces直播",
     "name": "Space 前准备提纲",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 527,
     "domain": "spaces",
     "domainName": "Spaces直播",
     "name": "Space 后跟进评论",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 528,
@@ -3783,21 +3783,21 @@ export const FEATURE_CATALOG = [
     "domain": "spaces",
     "domainName": "Spaces直播",
     "name": "打开直播",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 530,
     "domain": "spaces",
     "domainName": "Spaces直播",
     "name": "读取直播标题",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 531,
     "domain": "spaces",
     "domainName": "Spaces直播",
     "name": "读取直播状态",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 532,
@@ -3867,21 +3867,21 @@ export const FEATURE_CATALOG = [
     "domain": "spaces",
     "domainName": "Spaces直播",
     "name": "直播预告帖草稿",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 542,
     "domain": "spaces",
     "domainName": "Spaces直播",
     "name": "直播回顾帖草稿",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 543,
     "domain": "spaces",
     "domainName": "Spaces直播",
     "name": "直播切片选题",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 544,
@@ -3902,28 +3902,28 @@ export const FEATURE_CATALOG = [
     "domain": "spaces",
     "domainName": "Spaces直播",
     "name": "Space 页刷新上下文",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 547,
     "domain": "spaces",
     "domainName": "Spaces直播",
     "name": "直播页刷新上下文",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 548,
     "domain": "spaces",
     "domainName": "Spaces直播",
     "name": "从 Space 回到当前帖",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 549,
     "domain": "spaces",
     "domainName": "Spaces直播",
     "name": "记录 Space 观察笔记",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 550,
@@ -4112,7 +4112,7 @@ export const FEATURE_CATALOG = [
     "domain": "chat",
     "domainName": "私信群聊",
     "name": "把私信入口放到更多操作",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 577,
@@ -4231,14 +4231,14 @@ export const FEATURE_CATALOG = [
     "domain": "chat",
     "domainName": "私信群聊",
     "name": "把常见私信问题写成公开 FAQ 帖",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 594,
     "domain": "chat",
     "domainName": "私信群聊",
     "name": "把支持问题从私信转到公开回复",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 595,
@@ -4273,7 +4273,7 @@ export const FEATURE_CATALOG = [
     "domain": "chat",
     "domainName": "私信群聊",
     "name": "从私信页回到当前帖",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 600,
@@ -4364,14 +4364,14 @@ export const FEATURE_CATALOG = [
     "domain": "media",
     "domainName": "媒体视频",
     "name": "为草稿建议配图说明",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 613,
     "domain": "media",
     "domainName": "媒体视频",
     "name": "为图片生成替代文本草稿",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 614,
@@ -4525,21 +4525,21 @@ export const FEATURE_CATALOG = [
     "domain": "media",
     "domainName": "媒体视频",
     "name": "长视频切片选题",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 636,
     "domain": "media",
     "domainName": "媒体视频",
     "name": "直播回放转图文",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 637,
     "domain": "media",
     "domainName": "媒体视频",
     "name": "图片信息图转线程",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 638,
@@ -4804,14 +4804,14 @@ export const FEATURE_CATALOG = [
     "id": 675,
     "domain": "analytics",
     "domainName": "数据分析",
-    "name": "找出高于自身基线的帖",
+    "name": "按中位数找出高于自身基线的帖",
     "status": "本轮"
   },
   {
     "id": 676,
     "domain": "analytics",
     "domainName": "数据分析",
-    "name": "找出低于自身基线的帖",
+    "name": "按中位数找出低于自身基线的帖",
     "status": "本轮"
   },
   {
@@ -4853,15 +4853,15 @@ export const FEATURE_CATALOG = [
     "id": 682,
     "domain": "analytics",
     "domainName": "数据分析",
-    "name": "同类帖对照表现",
-    "status": "后续"
+    "name": "同类帖切口对照",
+    "status": "本轮"
   },
   {
     "id": 683,
     "domain": "analytics",
     "domainName": "数据分析",
-    "name": "作者历史帖对照",
-    "status": "后续"
+    "name": "主帖连发间隔提醒",
+    "status": "本轮"
   },
   {
     "id": 684,
@@ -4882,21 +4882,21 @@ export const FEATURE_CATALOG = [
     "domain": "analytics",
     "domainName": "数据分析",
     "name": "线程各条表现需逐条打开",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 687,
     "domain": "analytics",
     "domainName": "数据分析",
-    "name": "长帖前 280 字决定展开",
+    "name": "预演手机与桌面折叠线",
     "status": "本轮"
   },
   {
     "id": 688,
     "domain": "analytics",
     "domainName": "数据分析",
-    "name": "发布时间只作记录不作保证",
-    "status": "后续"
+    "name": "发后黄金窗口提醒",
+    "status": "本轮"
   },
   {
     "id": 689,
@@ -4910,7 +4910,7 @@ export const FEATURE_CATALOG = [
     "domain": "analytics",
     "domainName": "数据分析",
     "name": "不把一次爆款当规律",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 691,
@@ -5288,7 +5288,7 @@ export const FEATURE_CATALOG = [
     "domain": "premium",
     "domainName": "订阅权益",
     "name": "打开订阅管理页",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 745,
@@ -5715,7 +5715,7 @@ export const FEATURE_CATALOG = [
     "domain": "safety",
     "domainName": "安全治理",
     "name": "提示核对应社区笔记来源",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 806,
@@ -5876,7 +5876,7 @@ export const FEATURE_CATALOG = [
     "domain": "safety",
     "domainName": "安全治理",
     "name": "识别突然改名的互动对象",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 829,
@@ -6044,7 +6044,7 @@ export const FEATURE_CATALOG = [
     "domain": "money",
     "domainName": "变现广告",
     "name": "识别广告披露",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 853,
@@ -6149,7 +6149,7 @@ export const FEATURE_CATALOG = [
     "domain": "money",
     "domainName": "变现广告",
     "name": "识别付费合作标记",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 868,
@@ -6190,7 +6190,7 @@ export const FEATURE_CATALOG = [
     "id": 873,
     "domain": "money",
     "domainName": "变现广告",
-    "name": "建议把长链接放到回复",
+    "name": "拆外链到一楼草稿",
     "status": "本轮"
   },
   {
@@ -6247,14 +6247,14 @@ export const FEATURE_CATALOG = [
     "domain": "money",
     "domainName": "变现广告",
     "name": "整理常见售前问题",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 882,
     "domain": "money",
     "domainName": "变现广告",
     "name": "整理常见售后问题",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 883,
@@ -6268,35 +6268,35 @@ export const FEATURE_CATALOG = [
     "domain": "money",
     "domainName": "变现广告",
     "name": "把用户评价帖收入素材库",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 885,
     "domain": "money",
     "domainName": "变现广告",
     "name": "竞品广告帖对照",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 886,
     "domain": "money",
     "domainName": "变现广告",
     "name": "竞品定价讨论搜索",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 887,
     "domain": "money",
     "domainName": "变现广告",
     "name": "行业采购意向搜索",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 888,
     "domain": "money",
     "domainName": "变现广告",
     "name": "招聘帖与销售帖分开处理",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 889,
@@ -6310,21 +6310,21 @@ export const FEATURE_CATALOG = [
     "domain": "money",
     "domainName": "变现广告",
     "name": "打开订阅说明页",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 891,
     "domain": "money",
     "domainName": "变现广告",
     "name": "记录本周内容与线索",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 892,
     "domain": "money",
     "domainName": "变现广告",
     "name": "导出线索笔记",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 893,
@@ -6345,7 +6345,7 @@ export const FEATURE_CATALOG = [
     "domain": "money",
     "domainName": "变现广告",
     "name": "奖励规则变化只作提示",
-    "status": "后续"
+    "status": "本轮"
   },
   {
     "id": 896,
@@ -6359,7 +6359,7 @@ export const FEATURE_CATALOG = [
     "domain": "money",
     "domainName": "变现广告",
     "name": "付款与合同不在插件内完成",
-    "status": "本轮"
+    "status": "后续"
   },
   {
     "id": 898,
@@ -6813,8 +6813,8 @@ export const FEATURE_CATALOG = [
     "id": 962,
     "domain": "workbench",
     "domainName": "运营工作台",
-    "name": "快捷键搜索",
-    "status": "已有"
+    "name": "命令面板检索功能",
+    "status": "本轮"
   },
   {
     "id": 963,
@@ -7045,35 +7045,35 @@ export const FEATURE_CATALOG = [
     "domain": "workbench",
     "domainName": "运营工作台",
     "name": "不批量自动评论",
-    "status": "本轮"
+    "status": "后续"
   },
   {
     "id": 996,
     "domain": "workbench",
     "domainName": "运营工作台",
     "name": "不批量自动点赞",
-    "status": "本轮"
+    "status": "后续"
   },
   {
     "id": 997,
     "domain": "workbench",
     "domainName": "运营工作台",
     "name": "不批量自动转发",
-    "status": "本轮"
+    "status": "后续"
   },
   {
     "id": 998,
     "domain": "workbench",
     "domainName": "运营工作台",
     "name": "不定时自动发帖",
-    "status": "本轮"
+    "status": "后续"
   },
   {
     "id": 999,
     "domain": "workbench",
     "domainName": "运营工作台",
     "name": "不自动关注",
-    "status": "本轮"
+    "status": "后续"
   },
   {
     "id": 1000,
