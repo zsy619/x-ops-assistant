@@ -591,14 +591,15 @@ export function wrapDisplayLines(text, lineWeight) {
     }
     let current = "";
     let weight = 0;
-    for (const char of paragraph) {
-      const next = displayWeight(char);
+    const tokens = paragraph.match(/https?:\/\/\S+|./gu) || [];
+    for (const token of tokens) {
+      const next = [...token].reduce((sum, char) => sum + displayWeight(char), 0);
       if (current && weight + next > width) {
         lines.push(current);
-        current = char;
+        current = token;
         weight = next;
       } else {
-        current += char;
+        current += token;
         weight += next;
       }
     }
@@ -618,8 +619,10 @@ export function foldPreview(text) {
   if (!source) notes.push("草稿是空的，还不能预演折叠线。");
   else {
     notes.push(`手机约 ${mobileLines.filter(Boolean).length} 行，桌面约 ${desktopLines.filter(Boolean).length} 行。这是按字宽估算，不是 X 的精确排版。`);
-    if (mobileFold) notes.push("手机时间线大约在第 5 行出现「显示更多」。");
-    if (desktopFold) notes.push("桌面时间线大约在第 8 行出现「显示更多」。");
+    if (mobileLines.filter(Boolean).length > 5) notes.push("手机时间线大约在第 5 行出现「显示更多」。");
+    else if (weighted > 280) notes.push("手机端超过免费 280 加权后，通常也会出现「显示更多」。");
+    if (desktopLines.filter(Boolean).length > 8) notes.push("桌面时间线大约在第 8 行出现「显示更多」。");
+    else if (weighted > 280) notes.push("桌面端超过免费 280 加权后，通常也会出现「显示更多」。");
     if (!mobileFold && !desktopFold) notes.push("按当前估算，手机和桌面都能在折叠前看完。");
   }
   return {
@@ -665,6 +668,7 @@ export function splitLinksToFirstReply(text) {
   for (const url of urls) main = main.split(url).join("");
   main = main
     .replace(/[ \t]+\n/g, "\n")
+    .replace(/(?:延伸阅读|链接|来源)[:：]\s*$/gm, "")
     .replace(/\n{3,}/g, "\n\n")
     .replace(/[ \t]{2,}/g, " ")
     .trim();
