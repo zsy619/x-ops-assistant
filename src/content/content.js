@@ -100,10 +100,16 @@ function collectContext() {
     pageKind === "status" || pageKind === "article" || pageKind === "notifications" || pageKind === "bookmarks"
       ? articles
           .filter((node) => node !== primary)
-          .map(readTweet)
+          .map((node) => decorateReply(readTweet(node), tweet, node))
           .filter((item) => item.text)
           .slice(0, 40)
       : [];
+  const visiblePosts = ["home", "bookmarks", "notifications", "lists", "search", "media", "profile", "communities"].includes(pageKind)
+    ? articles
+        .map(readTweet)
+        .filter((item) => item.text)
+        .slice(0, 20)
+    : [];
   const pageText = tweetText ? "" : clip(document.body?.innerText || "", 1800);
   const profile = pageKind === "profile" ? readProfile() : {};
   const metrics = tweet.metrics && Object.keys(tweet.metrics).length ? tweet.metrics : readPageMetrics();
@@ -128,6 +134,16 @@ function collectContext() {
     quoteUrl: tweet.quoteUrl,
     pollOptions: tweet.pollOptions,
     communityNote: tweet.communityNote,
+    conversationId: currentStatusId(),
+    cardTitle: tweet.cardTitle,
+    cardDesc: tweet.cardDesc,
+    sensitive: tweet.sensitive,
+    photoCount: tweet.photoCount,
+    nativeVideo: tweet.nativeVideo,
+    externalVideo: tweet.externalVideo,
+    pollRemain: tweet.pollRemain,
+    socialContext: tweet.socialContext,
+    misleading: tweet.misleading,
     promoted: tweet.promoted,
     verified: tweet.verified || profile.verified || false,
     pinned: tweet.pinned,
@@ -138,6 +154,10 @@ function collectContext() {
     pageText: pageKind === "messages" ? "" : pageText,
     query: readSearchQuery(),
     searchResults: pageKind === "search" ? collectSearchResults() : [],
+    visiblePosts,
+    timelineTab: readTimelineTab(),
+    notificationKind: pageKind === "notifications" ? readNotificationKind(primary) : "",
+    chatShell: pageKind === "messages" ? readChatShell() : "",
     keywords: [],
     capturedAt: new Date().toISOString(),
     rev: CONTENT_REV,
@@ -182,7 +202,7 @@ function findPrimaryTweet(articles = listTweets()) {
   if (pinnedArticle && articles.includes(pinnedArticle)) return pinnedArticle;
   const focused = articles.find((node) => node.matches(":hover"));
   if (focused) return focused;
-  if (["search", "notifications", "bookmarks", "lists", "profile", "communities", "home"].includes(pageKind)) {
+  if (["search", "notifications", "bookmarks", "lists", "profile", "communities", "home", "media"].includes(pageKind)) {
     return articles[0];
   }
   return null;
@@ -190,6 +210,33 @@ function findPrimaryTweet(articles = listTweets()) {
 
 function currentStatusId() {
   return location.pathname.match(/\/(?:status|article)\/(\d+)/)?.[1] || "";
+}
+
+function decorateReply(item, primary, node) {
+  const primaryHandle = String(primary?.handle || "").replace(/^@/, "");
+  const replyHandle = String(item.handle || "").replace(/^@/, "");
+  return {
+    ...item,
+    nested: Boolean(node?.parentElement?.closest("article")),
+    authorReplied: Boolean(primaryHandle && replyHandle && primaryHandle === replyHandle),
+    replyToAuthor: Boolean(primaryHandle && String(item.text || "").includes(`@${primaryHandle}`)),
+  };
+}
+
+function readTimelineTab() {
+  const selected = document.querySelector('[role="tab"][aria-selected="true"]');
+  return textOf(selected);
+}
+
+function readNotificationKind(article) {
+  const text = `${document.title} ${article?.innerText || ""} ${location.pathname}`;
+  if (/回复|replied/i.test(text)) return "回复";
+  if (/提及|mentioned/i.test(text) || location.pathname.includes("/mentions")) return "提及";
+  return "通知";
+}
+
+function readChatShell() {
+  return location.pathname.startsWith("/i/chat") ? "XChat" : "Messages";
 }
 
 function tweetTextNode(article) {
@@ -358,6 +405,9 @@ function readTweet(article) {
       quoteUrl: "",
       pollOptions: [],
       communityNote: "",
+      cardTitle: "",
+      cardDesc: "",
+      sensitive: false,
       promoted: false,
       verified: false,
       pinned: false,
@@ -390,7 +440,19 @@ function readTweet(article) {
     mediaKinds: [
       article.querySelector('[data-testid="tweetPhoto"], img[src*="pbs.twimg.com/media/"]') ? "image" : "",
       article.querySelector("video, [data-testid='videoPlayer']") ? "video" : "",
+      article.querySelector('[data-testid="videoComponent"] [aria-label*="GIF" i], img[src*="tweet_video"]') || /GIF/.test(article.innerText || "")
+        ? "gif"
+        : "",
     ].filter(Boolean),
+    cardTitle: textOf(article.querySelector('[data-testid="card.layoutLarge.media"] + div, [data-testid="card.wrapper"] [dir="auto"]')),
+    cardDesc: textOf(article.querySelector('[data-testid="card.wrapper"]')),
+    sensitive: Boolean(article.querySelector('[data-testid="sensitiveMediaWarning"], [aria-label*="Sensitive" i], [aria-label*="敏感"]')),
+    photoCount: photos.length,
+    nativeVideo: Boolean(article.querySelector('video, [data-testid="videoPlayer"]')),
+    externalVideo: Boolean(article.querySelector('a[href*="youtube.com"], a[href*="youtu.be"], a[href*="vimeo.com"]')),
+    pollRemain: textOf([...article.querySelectorAll("span, div")].find((node) => /left|剩余|小时|分钟|days?/i.test(node.innerText || "") && /\d/.test(node.innerText || ""))),
+    socialContext: textOf(article.querySelector('[data-testid="socialContext"]')),
+    misleading: /Misleading|操纵媒体|误导|Manipulated/i.test(article.innerText || ""),
     quoteText: quoteRoot ? readTweetText(quoteRoot) : "",
     quoteUrl: quoteRoot ? tweetUrlOf(quoteRoot) : "",
     pollOptions,
@@ -440,6 +502,7 @@ function detectPageKind() {
   if (path === "/home" || path === "/") return "home";
   if (path.startsWith("/notifications")) return "notifications";
   if (path.includes("/bookmarks")) return "bookmarks";
+  if (/\/media\/?$/.test(path) || path.includes("/photo/") || path.includes("/video/")) return "media";
   if (path.includes("/lists") || path.startsWith("/i/lists")) return "lists";
   if (path.includes("/communities")) return "communities";
   if (path.includes("/spaces") || path.startsWith("/i/spaces")) return "spaces";

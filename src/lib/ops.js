@@ -12,6 +12,7 @@ export const PAGE_KIND_LABEL = {
   profile: "主页",
   notifications: "通知",
   bookmarks: "收藏",
+  media: "媒体",
   lists: "列表",
   communities: "社区",
   spaces: "Spaces",
