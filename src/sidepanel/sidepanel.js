@@ -7,6 +7,7 @@ import { CATALOG_DOMAINS, catalogStats, filterCatalog } from "../lib/catalog.js"
 import {
   PAGE_KIND_LABEL,
   X_SURFACES,
+  angleGapNotes,
   authorProfileUrl,
   bookmarkTopics,
   buildSearchQueryWithOps,
@@ -17,8 +18,12 @@ import {
   engagementSnapshot,
   extractEntities,
   filterReplies,
+  firstLineCheck,
+  foldPreview,
+  goldenWindowNotes,
   grokVerifyNotes,
   highBookmarkSignals,
+  hookLibrary,
   invalidBookmarkUrls,
   localPublishCheck,
   mediaAdvice,
@@ -26,13 +31,16 @@ import {
   normalizeThreadNumbers,
   observeBaseline,
   overlapRatio,
+  postingIntervalNotes,
   premiumNotes,
   publicMetricNotes,
   quoteSearchQuery,
   reusableSentences,
+  reusableStructureNotes,
   safetyScan,
   shareLabel,
   sortReplies,
+  splitLinksToFirstReply,
   splitThread,
   watchDiff,
 } from "../lib/ops.js";
@@ -75,15 +83,18 @@ const PREVIEW_CONTEXT = {
   author: "示例作者 @builder",
   handle: "@builder",
   tweetText: "把运营动作收回到当前帖：先看评论，再决定回什么、改什么、要不要收藏。",
-  metrics: { replies: "12", reposts: "4", likes: "38", views: "2.1万" },
+  metrics: { replies: "12", reposts: "4", likes: "38", views: "2.1万", bookmarks: "26" },
+  time: new Date(Date.now() - 22 * 60 * 1000).toISOString(),
   replies: [
     { author: "读者 A @reader", text: "如果评论区已经有人补充了数据，回复就不该再复读原帖。" },
-    { author: "读者 B @notes", text: "同类帖搜索比盲目刷首页更省时间。" },
+    { author: "读者 B @notes", text: "同类帖搜索比盲目刷首页更省时间。具体步骤怎么走？" },
   ],
   replyCount: 2,
   keywords: ["当前帖运营", "评论区互动", "同类帖搜索", "侧栏工作流", "先看评论再回复"],
   searchResults: [
     { author: "同类作者 @peer", text: "侧栏里先跟踪当前帖，再决定要不要下场评论。", url: "https://x.com/peer/status/2" },
+    { author: "同类作者 @ops", text: "先看评论再回复，比先改写更省时间。", url: "https://x.com/ops/status/3" },
+    { author: "同类作者 @note", text: "当前帖工作流：先读现场，再决定互动。", url: "https://x.com/note/status/4" },
   ],
 };
 
@@ -238,6 +249,31 @@ const els = {
   lengthAdviceBtn: document.getElementById("lengthAdviceBtn"),
   exportWatchBtn: document.getElementById("exportWatchBtn"),
   surfaceGrid: document.getElementById("surfaceGrid"),
+  foldPreviewBtn: document.getElementById("foldPreviewBtn"),
+  splitLinkBtn: document.getElementById("splitLinkBtn"),
+  firstLineBtn: document.getElementById("firstLineBtn"),
+  structureBtn: document.getElementById("structureBtn"),
+  angleGapBtn: document.getElementById("angleGapBtn"),
+  hookLibraryBtn: document.getElementById("hookLibraryBtn"),
+  foldPreviewOpsBtn: document.getElementById("foldPreviewOpsBtn"),
+  splitLinkOpsBtn: document.getElementById("splitLinkOpsBtn"),
+  firstLineOpsBtn: document.getElementById("firstLineOpsBtn"),
+  structureOpsBtn: document.getElementById("structureOpsBtn"),
+  goldenWindowBtn: document.getElementById("goldenWindowBtn"),
+  intervalBtn: document.getElementById("intervalBtn"),
+  angleGapOpsBtn: document.getElementById("angleGapOpsBtn"),
+  angleGapSimilarBtn: document.getElementById("angleGapSimilarBtn"),
+  foldPreview: document.getElementById("foldPreview"),
+  foldMeta: document.getElementById("foldMeta"),
+  foldMobile: document.getElementById("foldMobile"),
+  foldDesktop: document.getElementById("foldDesktop"),
+  firstReplyMeta: document.getElementById("firstReplyMeta"),
+  copyFirstReplyBtn: document.getElementById("copyFirstReplyBtn"),
+  fillFirstReplyBtn: document.getElementById("fillFirstReplyBtn"),
+  commandOverlay: document.getElementById("commandOverlay"),
+  commandInput: document.getElementById("commandInput"),
+  commandList: document.getElementById("commandList"),
+  closeCommand: document.getElementById("closeCommand"),
 };
 
 let currentContext = null;
@@ -259,6 +295,9 @@ let bookmarkFilterText = "";
 let lastWatch = null;
 let searchTab = "live";
 let postLimit = 280;
+let lastSearchResults = [];
+let firstReplyDraft = "";
+let lastPostAt = "";
 const previewMode = !globalThis.chrome?.runtime?.sendMessage;
 const CHECKLIST_ITEMS = [
   ["read", "读完当前帖和评论"],
@@ -267,6 +306,7 @@ const CHECKLIST_ITEMS = [
   ["search", "搜过同类帖"],
   ["save", "把可用句子入库"],
   ["mentions", "处理待回复提及"],
+  ["preflight", "做过折叠和首行检查"],
 ];
 const THEME_KEY = "xops.theme";
 const PREFS_KEY = "xops.preview.prefs";
@@ -297,7 +337,10 @@ async function init() {
     const payload = message.payload || {};
     if (payload.pageKind === "search" && tabId) {
       searchTabId = tabId;
-      if (payload.searchResults?.length) renderSearchResults(payload.searchResults);
+      if (payload.searchResults?.length) {
+        lastSearchResults = payload.searchResults;
+        renderSearchResults(payload.searchResults);
+      }
       if (payload.query && !els.searchInput.value) els.searchInput.value = payload.query;
       updateBackToPost();
       if (postTabId && tabId !== postTabId) return;
@@ -323,6 +366,7 @@ async function init() {
   await renderLibrary();
   await renderBookmarks();
   await renderOpsHome();
+  lastPostAt = previewMode ? "" : await send("GET_LAST_POST_AT");
   updateViewChrome("post");
 }
 
@@ -473,6 +517,28 @@ function bindWorkspace() {
   els.watchBtn?.addEventListener("click", () => runSafe(saveWatchNow));
   els.extractBtn?.addEventListener("click", showEntities);
   els.lengthAdviceBtn?.addEventListener("click", showLengthAdvice);
+  els.foldPreviewBtn?.addEventListener("click", showFoldPreview);
+  els.foldPreviewOpsBtn?.addEventListener("click", showFoldPreview);
+  els.splitLinkBtn?.addEventListener("click", splitDraftLinks);
+  els.splitLinkOpsBtn?.addEventListener("click", splitDraftLinks);
+  els.firstLineBtn?.addEventListener("click", showFirstLineCheck);
+  els.firstLineOpsBtn?.addEventListener("click", showFirstLineCheck);
+  els.structureBtn?.addEventListener("click", showStructureCheck);
+  els.structureOpsBtn?.addEventListener("click", showStructureCheck);
+  els.angleGapBtn?.addEventListener("click", showAngleGap);
+  els.angleGapOpsBtn?.addEventListener("click", showAngleGap);
+  els.angleGapSimilarBtn?.addEventListener("click", showAngleGap);
+  els.hookLibraryBtn?.addEventListener("click", () => runSafe(showHookLibrary));
+  els.goldenWindowBtn?.addEventListener("click", showGoldenWindow);
+  els.intervalBtn?.addEventListener("click", () => runSafe(showPostingInterval));
+  els.copyFirstReplyBtn?.addEventListener("click", () => runSafe(copyFirstReply));
+  els.fillFirstReplyBtn?.addEventListener("click", () => runSafe(fillFirstReply));
+  els.closeCommand?.addEventListener("click", closeCommandPalette);
+  els.commandOverlay?.addEventListener("click", (event) => {
+    if (event.target === els.commandOverlay) closeCommandPalette();
+  });
+  els.commandInput?.addEventListener("input", renderCommandList);
+  els.commandOverlay?.addEventListener("keydown", (event) => trapDialogFocus(els.commandOverlay, event));
   els.exportWatchBtn?.addEventListener("click", () => runSafe(exportWatchLog));
   els.surfaceGrid?.addEventListener("click", (event) => {
     const button = event.target.closest("button[data-surface]");
@@ -495,6 +561,7 @@ function bindWorkspace() {
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       if (!els.confirmOverlay.hidden) finishConfirm(false);
+      else if (els.commandOverlay && !els.commandOverlay.hidden) closeCommandPalette();
       else if (!els.settingsOverlay.hidden) els.settingsOverlay.hidden = true;
     }
   });
@@ -511,6 +578,10 @@ function bindWorkspace() {
     }
     if (event.key.toLowerCase() === "c" && document.activeElement === els.output) {
       runSafe(copyOutput);
+    }
+    if (event.key.toLowerCase() === "k") {
+      event.preventDefault();
+      openCommandPalette();
     }
   });
 }
@@ -549,7 +620,7 @@ function applyTheme(mode) {
 }
 
 function showVersion() {
-  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.12.1";
+  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.13.0";
   if (els.appVersion) els.appVersion.textContent = `v${version}`;
 }
 
@@ -566,6 +637,10 @@ function bindSettingsDialog() {
     if (event.key !== "Escape") return;
     if (!els.confirmOverlay.hidden) {
       finishConfirm(false);
+      return;
+    }
+    if (els.commandOverlay && !els.commandOverlay.hidden) {
+      closeCommandPalette();
       return;
     }
     if (!els.settingsOverlay.hidden) closeSettingsDialog();
@@ -843,7 +918,10 @@ async function refreshSearchIfNeeded() {
     const tab = await chrome.tabs.get(searchTabId);
     if (!String(tab.url || "").includes("/search")) return;
     const response = await sendToTab(searchTabId, { type: "GET_SEARCH_RESULTS" });
-    if (response?.ok) renderSearchResults(response.result || []);
+    if (response?.ok) {
+      lastSearchResults = response.result || [];
+      renderSearchResults(lastSearchResults);
+    }
   } catch {
     // search tab may have been closed
   }
@@ -865,7 +943,10 @@ function applyContext(context) {
   } else if (aiKeywords.length) {
     renderKeywords(aiKeywords);
   }
-  if (currentContext.searchResults?.length) renderSearchResults(currentContext.searchResults);
+  if (currentContext.searchResults?.length) {
+    lastSearchResults = currentContext.searchResults;
+    renderSearchResults(currentContext.searchResults);
+  }
   if (currentContext.query && !els.searchInput.value) els.searchInput.value = currentContext.query;
   if (!previewMode) runSafe(async () => {
     await restoreWatch();
@@ -890,7 +971,7 @@ function renderContext(context) {
   const snap = engagementSnapshot(context.metrics || {});
   if (els.engageMeta) {
     els.engageMeta.textContent = context.tweetText
-      ? `互动 ${snap.interactions} · 互动率 ${snap.rateLabel} · 回复 ${shareLabel(snap.replies, snap.interactions)} · 转发 ${shareLabel(snap.reposts, snap.interactions)} · 喜欢 ${shareLabel(snap.likes, snap.interactions)}${context.mediaCount ? ` · 媒体 ${context.mediaCount}` : ""}${context.mediaKinds?.includes("gif") ? " · GIF" : ""}${context.cardTitle ? ` · 卡片 ${context.cardTitle}` : ""}`
+      ? `互动 ${snap.interactions} · 互动率 ${snap.rateLabel} · 收藏率 ${snap.bookmarkRateLabel} · 回复 ${shareLabel(snap.replies, snap.interactions)} · 转发 ${shareLabel(snap.reposts, snap.interactions)} · 喜欢 ${shareLabel(snap.likes, snap.interactions)}${context.mediaCount ? ` · 媒体 ${context.mediaCount}` : ""}${context.mediaKinds?.includes("gif") ? " · GIF" : ""}${context.cardTitle ? ` · 卡片 ${context.cardTitle}` : ""}`
       : "";
   }
   if (els.watchMeta) {
@@ -944,6 +1025,7 @@ function renderMetricChips(metrics) {
     metrics.views ? ["查看", metrics.views] : null,
     metrics.quotes ? ["引用", metrics.quotes] : null,
     metrics.bookmarks ? ["收藏", metrics.bookmarks] : null,
+    metrics.views && metrics.bookmarks ? ["收藏率", engagementSnapshot(metrics).bookmarkRateLabel] : null,
   ].filter(Boolean);
   els.metrics.replaceChildren(
     ...items.map(([label, value]) => {
@@ -1083,6 +1165,7 @@ function currentSearchQuery() {
 }
 
 function renderSearchResults(items) {
+  lastSearchResults = items || [];
   if (!items.length) {
     els.searchList.replaceChildren(metaText("还没有同类帖。先搜索，结果会在新标签页打开，当前帖会留着。"));
     return;
@@ -1446,6 +1529,10 @@ async function sendDraft(mode) {
     });
     if (!response?.ok) throw new Error(response?.error || "发送失败");
     if (response.result?.submitted) {
+      if (mode === "post") {
+        lastPostAt = new Date().toISOString();
+        await send("SAVE_LAST_POST_AT", { value: lastPostAt });
+      }
       setHint(`已提交${label}。请在 X 页面确认是否发出。`);
     } else {
       setHint(response.result?.reason || "已填入，但还没有发出。", true);
@@ -1802,6 +1889,7 @@ function updateCharCount() {
       : "";
     els.charCount.classList.toggle("warn", Boolean(text) && !isThread && weighted > postLimit);
   }
+  renderFoldPreview(text);
   document.body.dataset.draft = text ? "filled" : "empty";
   const empty = !text;
   [els.copyBtn, els.fillReplyBtn, els.fillPostBtn, els.saveBtn, els.sendReplyBtn, els.sendPostBtn].forEach((button) => {
@@ -1909,6 +1997,7 @@ function runLocalCheck() {
   const result = localPublishCheck(els.output.value, { ...(currentContext || {}), postLimit });
   renderInsight(result.ok ? ["本地检查通过，仍建议你再读一遍。"] : result.issues);
   switchTab("ops");
+  runSafe(() => markChecklist("preflight"));
   setHint(result.ok ? "本地检查通过。" : `本地检查发现 ${result.issues.length} 个问题。`, !result.ok);
 }
 
@@ -2299,8 +2388,14 @@ async function cleanInvalidBookmarks() {
 }
 
 async function showBaseline() {
-  const map = previewMode ? {} : await send("GET_WATCH");
-  renderInsight([...observeBaseline(map), ...premiumNotes(postLimit), ...grokVerifyNotes(els.output.value)]);
+  const map = previewMode
+    ? {
+        a: { tweetUrl: "https://x.com/example/status/8", metrics: { replies: "4", likes: "20", views: "8000", bookmarks: "12" } },
+        b: { tweetUrl: "https://x.com/example/status/9", metrics: { replies: "9", likes: "40", views: "12000", bookmarks: "30" } },
+        c: { tweetUrl: "https://x.com/example/status/10", metrics: { replies: "2", likes: "10", views: "5000", bookmarks: "6" } },
+      }
+    : await send("GET_WATCH");
+  renderInsight([...observeBaseline(map, currentContext), ...premiumNotes(postLimit), ...grokVerifyNotes(els.output.value)]);
   switchTab("ops");
 }
 
@@ -2451,4 +2546,164 @@ function actionRow(buttons) {
   row.className = "row wrap";
   row.append(...buttons);
   return row;
+}
+
+function renderFoldPreview(text = els.output.value) {
+  const preview = foldPreview(text);
+  if (els.foldMeta) els.foldMeta.textContent = preview.notes.join(" ");
+  if (els.foldMobile) {
+    els.foldMobile.textContent = preview.mobileVisible || "（空）";
+    if (preview.mobileHidden) els.foldMobile.textContent += `\n—— 显示更多 ——\n${preview.mobileHidden}`;
+  }
+  if (els.foldDesktop) {
+    els.foldDesktop.textContent = preview.desktopVisible || "（空）";
+    if (preview.desktopHidden) els.foldDesktop.textContent += `\n—— 显示更多 ——\n${preview.desktopHidden}`;
+  }
+}
+
+function showFoldPreview() {
+  renderFoldPreview();
+  if (els.foldPreview) els.foldPreview.open = true;
+  renderInsight(foldPreview(els.output.value).notes);
+  switchTab("ops");
+  runSafe(() => markChecklist("preflight"));
+  setHint("已估算折叠线。这是按字宽预演，发出前仍以 X 页面为准。");
+}
+
+function showFirstLineCheck() {
+  const result = firstLineCheck(els.output.value);
+  renderInsight([
+    result.first ? `第一行：${result.first}` : "还没有第一行。",
+    ...(result.notes.length ? result.notes : ["第一行已有具体工具、问题、数字或判断。"]),
+  ]);
+  switchTab("ops");
+  runSafe(() => markChecklist("preflight"));
+}
+
+function showStructureCheck() {
+  renderInsight(reusableStructureNotes(els.output.value));
+  switchTab("ops");
+}
+
+function splitDraftLinks() {
+  const result = splitLinksToFirstReply(els.output.value);
+  if (!result.urls.length) return setHint("草稿里还没有可拆到一楼的链接。", true);
+  rememberDraft();
+  els.output.value = result.main;
+  firstReplyDraft = result.reply;
+  updateCharCount();
+  if (els.firstReplyMeta) {
+    els.firstReplyMeta.hidden = false;
+    els.firstReplyMeta.textContent = `一楼草稿：${result.reply}`;
+  }
+  if (els.copyFirstReplyBtn) els.copyFirstReplyBtn.hidden = false;
+  if (els.fillFirstReplyBtn) els.fillFirstReplyBtn.hidden = false;
+  renderInsight([
+    "主帖已去掉外链，结论留在草稿里。",
+    `一楼草稿：${result.reply}`,
+    "请先确认主帖，再单独填入或复制一楼。插件不会自动连发。",
+  ]);
+  switchTab("ops");
+  setHint("已拆出主帖和一楼草稿。");
+}
+
+async function copyFirstReply() {
+  if (!firstReplyDraft) return setHint("还没有一楼草稿。", true);
+  await navigator.clipboard.writeText(firstReplyDraft);
+  setHint("已复制一楼草稿。");
+}
+
+async function fillFirstReply() {
+  if (!firstReplyDraft) return setHint("还没有一楼草稿。", true);
+  const previous = els.output.value;
+  els.output.value = firstReplyDraft;
+  try {
+    await fillComposer("reply");
+  } finally {
+    els.output.value = previous;
+    updateCharCount();
+  }
+}
+
+function currentAnglePosts() {
+  return [
+    ...(lastSearchResults || []),
+    ...(currentContext?.searchResults || []),
+    ...(currentContext?.visiblePosts || []),
+  ];
+}
+
+function showAngleGap() {
+  renderInsight(angleGapNotes(currentAnglePosts(), els.output.value || currentContext?.tweetText || ""));
+  switchTab("ops");
+}
+
+async function showHookLibrary() {
+  const bookmarks = previewMode
+    ? PREVIEW_CONTEXT.searchResults.map((item) => ({ tweetText: item.text }))
+    : await send("GET_BOOKMARKS");
+  const library = previewMode ? [] : await send("GET_LIBRARY");
+  const hooks = hookLibrary([...bookmarks, ...library]);
+  renderInsight(hooks.length ? hooks.map((item) => `可复用开头：${item}`) : ["收藏和素材里还没有可复用的开头。先收藏几条高信息帖。"]);
+  switchTab("ops");
+}
+
+function showGoldenWindow() {
+  renderInsight(goldenWindowNotes(currentContext || {}));
+  switchTab("ops");
+}
+
+async function showPostingInterval() {
+  if (!previewMode) lastPostAt = await send("GET_LAST_POST_AT");
+  renderInsight(postingIntervalNotes(previewMode ? new Date(Date.now() - 90 * 60 * 1000).toISOString() : lastPostAt));
+  switchTab("ops");
+}
+
+async function markChecklist(id) {
+  if (previewMode) return;
+  const stored = await send("GET_CHECKLIST");
+  await send("SAVE_CHECKLIST", { ...stored, [id]: true });
+  await renderChecklist();
+}
+
+const COMMANDS = [
+  ["折叠预演", showFoldPreview],
+  ["拆到一楼", splitDraftLinks],
+  ["首行检查", showFirstLineCheck],
+  ["结构体检", showStructureCheck],
+  ["切口对照", showAngleGap],
+  ["钩子库", () => runSafe(showHookLibrary)],
+  ["黄金窗口", showGoldenWindow],
+  ["连发间隔", () => runSafe(showPostingInterval)],
+  ["本地检查", runLocalCheck],
+  ["观察基线", () => runSafe(showBaseline)],
+  ["刷新当前帖", () => (previewMode ? applyContext(PREVIEW_CONTEXT) : runSafe(refreshContext))],
+  ["搜索同类帖", () => runSafe(searchSimilar)],
+  ["打开设置", () => runSafe(openSettingsDialog)],
+];
+
+function openCommandPalette() {
+  if (!els.commandOverlay) return;
+  els.commandOverlay.hidden = false;
+  if (els.commandInput) els.commandInput.value = "";
+  renderCommandList();
+  els.commandInput?.focus();
+}
+
+function closeCommandPalette() {
+  if (els.commandOverlay) els.commandOverlay.hidden = true;
+}
+
+function renderCommandList() {
+  if (!els.commandList) return;
+  const needle = String(els.commandInput?.value || "").trim().toLowerCase();
+  const items = COMMANDS.filter(([label]) => !needle || label.toLowerCase().includes(needle));
+  els.commandList.replaceChildren(
+    ...items.map(([label, run]) =>
+      makeButton(label, "tonal", () => {
+        closeCommandPalette();
+        run();
+      })
+    )
+  );
 }

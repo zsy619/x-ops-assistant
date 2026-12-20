@@ -563,6 +563,42 @@ body[data-view="ops"] .prefs-bar {
 
 .composer-field { margin: 0; }
 
+.fold-preview {
+  margin-top: 8px;
+}
+
+.fold-preview summary {
+  cursor: pointer;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 12px;
+}
+
+.fold-block {
+  margin: 4px 0 8px;
+  padding: 8px 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--md-sys-color-surface-container);
+  border-radius: 12px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.command-dialog { max-width: 420px; }
+
+.command-list {
+  margin-top: 12px;
+  max-height: 280px;
+  overflow: auto;
+}
+
+.command-list button {
+  width: 100%;
+  justify-content: flex-start;
+  height: 40px;
+}
+
 .composer textarea {
   min-height: 72px;
   max-height: 120px;

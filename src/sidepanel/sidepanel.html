@@ -146,6 +146,17 @@
               <button class="tonal" data-action="headlines" type="button">备选首句</button>
             </div>
           </section>
+          <section class="tool-card" aria-labelledby="preflightTools">
+            <p id="preflightTools" class="group-label">发前体检</p>
+            <div class="actions">
+              <button id="foldPreviewBtn" class="tonal" type="button">折叠预演</button>
+              <button id="splitLinkBtn" class="tonal" type="button">拆到一楼</button>
+              <button id="firstLineBtn" class="tonal" type="button">首行检查</button>
+              <button id="structureBtn" class="tonal" type="button">结构体检</button>
+              <button id="angleGapBtn" class="tonal" type="button">切口对照</button>
+              <button id="hookLibraryBtn" class="tonal" type="button">钩子库</button>
+            </div>
+          </section>
         </div>
       </section>
 
@@ -320,6 +331,7 @@
         </div>
         <div id="savedSearchChips" class="chips filter-chips"></div>
         <button id="reloadSearch" class="outlined reload-search" type="button">读取搜索结果</button>
+        <button id="angleGapSimilarBtn" class="outlined" type="button">对照切口</button>
         <div id="searchList" class="list"></div>
       </section>
 
@@ -389,6 +401,10 @@
             <button id="compareDraftBtn" class="tonal" type="button">对照原帖</button>
             <button id="normalizeThreadBtn" class="tonal" type="button">规范线程编号</button>
             <button id="lengthAdviceBtn" class="tonal" type="button">长度建议</button>
+            <button id="foldPreviewOpsBtn" class="tonal" type="button">折叠预演</button>
+            <button id="splitLinkOpsBtn" class="tonal" type="button">拆到一楼</button>
+            <button id="firstLineOpsBtn" class="tonal" type="button">首行检查</button>
+            <button id="structureOpsBtn" class="tonal" type="button">结构体检</button>
             <button id="utmBtn" class="tonal" type="button">补 UTM</button>
             <button id="safetyScanBtn" class="tonal" type="button">安全扫描</button>
             <button id="mediaCheckBtn" class="tonal" type="button">媒体检查</button>
@@ -402,6 +418,9 @@
             <button id="shareBtn" class="tonal" type="button">互动占比</button>
             <button id="metricNoteBtn" class="tonal" type="button">指标说明</button>
             <button id="baselineBtn" class="tonal" type="button">观察基线</button>
+            <button id="goldenWindowBtn" class="tonal" type="button">黄金窗口</button>
+            <button id="intervalBtn" class="tonal" type="button">连发间隔</button>
+            <button id="angleGapOpsBtn" class="tonal" type="button">切口对照</button>
             <button id="exportWatchBtn" class="tonal" type="button">导出观察</button>
             <button id="exportAnalysisBtn" class="tonal" type="button">导出分析</button>
             <button id="homePostsBtn" class="tonal" type="button">可见帖</button>
@@ -481,12 +500,23 @@
         <span class="sr-only">草稿正文</span>
         <textarea id="output" rows="3" placeholder="生成结果会出现在这里。你可以改完再发送。"></textarea>
       </label>
+      <details id="foldPreview" class="fold-preview">
+        <summary>折叠预演</summary>
+        <p id="foldMeta" class="meta">输入草稿后，这里会估算手机 5 行和桌面 8 行的截断位置。</p>
+        <p class="group-label">手机折叠前</p>
+        <pre id="foldMobile" class="fold-block"></pre>
+        <p class="group-label">桌面折叠前</p>
+        <pre id="foldDesktop" class="fold-block"></pre>
+      </details>
+      <p id="firstReplyMeta" class="meta" hidden></p>
       <div class="composer-actions">
         <button id="copyBtn" class="text-btn" type="button">复制</button>
         <button id="fillReplyBtn" class="outlined act-reply" type="button">填入回复</button>
         <button id="fillPostBtn" class="outlined act-post" type="button">填入发帖</button>
         <button id="saveBtn" class="tonal" type="button">入库</button>
         <button id="undoDraftBtnBar" class="text-btn" type="button">撤销</button>
+        <button id="copyFirstReplyBtn" class="outlined" type="button" hidden>复制一楼</button>
+        <button id="fillFirstReplyBtn" class="outlined" type="button" hidden>填入一楼</button>
         <button id="sendReplyBtn" class="act-reply" type="button">发送评论</button>
         <button id="sendPostBtn" class="act-post" type="button">发送改写</button>
       </div>
@@ -572,7 +602,25 @@
           <button id="settingsSaveBtn" type="button">保存</button>
         </div>
         <p id="settingsStatus" class="meta">保存后即可在侧栏生成草稿。</p>
-        <p id="appVersion" class="meta">v0.12.1</p>
+        <p id="appVersion" class="meta">v0.13.0</p>
+      </section>
+    </div>
+
+    <div id="commandOverlay" class="overlay" hidden>
+      <section class="dialog command-dialog" role="dialog" aria-modal="true" aria-labelledby="commandTitle">
+        <div class="dialog-head">
+          <h2 id="commandTitle">命令面板</h2>
+          <button id="closeCommand" class="icon-btn" type="button" aria-label="关闭">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M18.3 5.71 12 12.01 5.7 5.71 4.29 7.12 10.59 13.4 4.29 19.7 5.7 21.11 12 14.82 18.3 21.11 19.71 19.7 13.41 13.4 19.71 7.12z"/>
+            </svg>
+          </button>
+        </div>
+        <label class="field">
+          <span>检索动作</span>
+          <input id="commandInput" type="search" placeholder="折叠预演、拆到一楼、黄金窗口" />
+        </label>
+        <div id="commandList" class="list command-list"></div>
       </section>
     </div>
 
