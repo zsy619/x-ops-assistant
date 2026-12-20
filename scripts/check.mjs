@@ -9,6 +9,7 @@ import {
   extractEntities,
   localPublishCheck,
   mentionAfterLimit,
+  normalizeThreadNumbers,
   parseMetric,
   splitThread,
 } from "../src/lib/ops.js";
@@ -51,6 +52,9 @@ assert(catalogStats().total === 1000, "catalog stats total");
 assert(filterCatalog("搜索", "search").length > 0, "catalog filter by domain");
 assert(conversationSearchQuery("https://x.com/a/status/123") === "conversation_id:123", "conversation query");
 assert(buildSearchQueryWithOps({ base: "grok", lang: "zh", minFaves: 10, replies: "exclude" }).includes("lang:zh"), "search ops lang");
+assert(buildSearchQueryWithOps({ base: "grok", minRetweets: 5, verified: true, question: true }).includes("min_retweets:5"), "search ops min retweets");
+assert(normalizeThreadNumbers("1. 先看评论\n2. 再决定回复") === "1/ 先看评论\n\n2/ 再决定回复", "normalize thread numbers");
+assert(localPublishCheck("看 https://bit.ly/demo 再决定", { tweetText: "原文" }).issues.some((item) => item.includes("短链")), "short link warning");
 assert(mentionAfterLimit(`${"字".repeat(200)} @lateuser`).includes("@lateuser"), "mention after 280");
 assert(draftLengthAdvice("短帖", 280).weighted === 4, "length advice weighted");
 
@@ -81,7 +85,8 @@ assert(content.includes("readTweetText"), "content script joins every visible po
 assert(content.includes("readViews"), "content script reads views from the status timestamp row");
 assert(content.includes('data-article-part="body"'), "content script reads current X articles");
 assert(content.includes("collectContextWhenReady"), "refresh waits for post or article text");
-assert(content.includes('CONTENT_REV = "0.10.2"'), "content script reports the reader revision");
+assert(content.includes('CONTENT_REV = "0.12.1"'), "content script reports the reader revision");
+assert(content.includes("visiblePosts"), "content script reads visible timeline posts");
 
 const sidepanel = readFileSync(new URL("../src/sidepanel/sidepanel.js", import.meta.url), "utf8");
 assert(!sidepanel.includes("innerHTML"), "side panel does not assign innerHTML");
@@ -100,7 +105,16 @@ assert(sidepanel.includes("getRefreshTab"), "refresh reads the X tab currently o
 assert(sidepanel.includes("已读取当前页正文"), "refresh confirms that page text was read");
 const sidepanelCss = readFileSync(new URL("../src/sidepanel/sidepanel.css", import.meta.url), "utf8");
 assert(!sidepanelCss.includes("max-height: 42px"), "current post text is no longer clipped to one line");
-assert(manifest.version === "0.10.2", "manifest version matches the reader revision");
+assert(manifest.version === "0.12.1", "manifest version matches the reader revision");
+assert(sidepanelHtml.includes('class="metric-row"'), "side panel shows metrics as chips");
+assert(sidepanelHtml.includes('class="segmented"'), "side panel uses segmented controls");
+assert(sidepanelCss.includes(".busy-progress"), "generation overlay uses a Material progress indicator");
+assert(sidepanel.includes("renderMetricChips"), "side panel renders metric chips");
+assert(sidepanelHtml.includes('id="baselineBtn"'), "ops pane can compute a local baseline");
+assert(sidepanelHtml.includes('id="quoteSendBtn"'), "side panel can confirm quote sending");
+assert(sidepanelHtml.includes('class="skip-link"'), "side panel has a skip link");
+assert(sidepanelHtml.includes("高级筛选"), "side panel groups advanced search filters");
+assert(sidepanelHtml.includes('id="setupBanner"'), "side panel shows an unconfigured model banner");
 const llm = readFileSync(new URL("../src/lib/llm.js", import.meta.url), "utf8");
 assert(llm.includes("stream: true"), "model calls stream until the full answer arrives");
 assert(llm.includes("readSseCompletion"), "model stream is consumed to completion");

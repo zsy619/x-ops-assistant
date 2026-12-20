@@ -549,7 +549,7 @@ function applyTheme(mode) {
 }
 
 function showVersion() {
-  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.10.2";
+  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.12.1";
   if (els.appVersion) els.appVersion.textContent = `v${version}`;
 }
 
