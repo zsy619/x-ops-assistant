@@ -21,6 +21,8 @@ import {
   saveChecklist,
   loadWatchMap,
   saveWatchSnapshot,
+  loadLastPostAt,
+  saveLastPostAt,
   updateLibraryItem,
   importLibrary,
   importBookmarks,
@@ -106,6 +108,10 @@ async function handleMessage(message) {
       return loadWatchMap();
     case "SAVE_WATCH":
       return saveWatchSnapshot(message.payload?.key, message.payload?.snapshot || {});
+    case "GET_LAST_POST_AT":
+      return loadLastPostAt();
+    case "SAVE_LAST_POST_AT":
+      return saveLastPostAt(message.payload?.value);
     default:
       throw new Error("未知请求");
   }

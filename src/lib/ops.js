@@ -77,6 +77,7 @@ export function engagementSnapshot(metrics = {}) {
   const bookmarks = parseMetric(metrics.bookmarks);
   const interactions = replies + reposts + likes;
   const rate = views > 0 ? interactions / views : 0;
+  const bookmarkRate = views > 0 ? bookmarks / views : 0;
   return {
     replies,
     reposts,
@@ -86,10 +87,12 @@ export function engagementSnapshot(metrics = {}) {
     bookmarks,
     interactions,
     rate,
+    bookmarkRate,
     replyShare: interactions ? replies / interactions : 0,
     repostShare: interactions ? reposts / interactions : 0,
     likeShare: interactions ? likes / interactions : 0,
     rateLabel: views > 0 ? `${(rate * 100).toFixed(2)}%` : "暂无查看数",
+    bookmarkRateLabel: views > 0 ? `${(bookmarkRate * 100).toFixed(2)}%` : "暂无查看数",
   };
 }
 
@@ -172,7 +175,16 @@ export function localPublishCheck(text, context = {}) {
     issues.push("草稿像带货或合作内容，请补利益披露。");
   }
   if (entities.urls.length && draft.length > 40) {
-    issues.push("正文外链可能打断阅读，长链接可放到回复里。");
+    issues.push("正文外链可能打断阅读。可用「拆到一楼」生成主帖和一楼草稿。");
+  }
+  if (draft) {
+    issues.push(...firstLineCheck(draft).notes);
+    if (foldPreview(draft).mobileFold) {
+      issues.push("手机折叠线大约在第 5 行。请确认工具、问题和判断出现在折叠前。");
+    }
+  }
+  if (draft.length > 40) {
+    issues.push(...reusableStructureNotes(draft).filter((item) => !item.includes("已有可复用结构")));
   }
   if (context.mediaCount && !(context.mediaAlt || []).some(Boolean)) {
     issues.push("当前帖有媒体，但没有读到替代文本。自己发图时请补图片说明。");
@@ -433,18 +445,35 @@ export function buildUtmUrl(url, { source = "x", medium = "social", campaign = "
   return parsed.href;
 }
 
-export function observeBaseline(watchMap = {}) {
+export function observeBaseline(watchMap = {}, current = null) {
   const rows = Object.values(watchMap || {}).filter((item) => item && item.metrics);
   if (rows.length < 2) return ["现场记录还不够，先对几条帖记下现场，再看基线。"];
-  const rates = rows.map((item) => engagementSnapshot(item.metrics || {}).rate).filter((rate) => rate > 0);
+  const snaps = rows.map((item) => engagementSnapshot(item.metrics || {}));
+  const rates = snaps.map((item) => item.rate).filter((rate) => rate > 0);
+  const views = snaps.map((item) => item.views).filter((value) => value > 0);
+  const bookmarkRates = snaps.map((item) => item.bookmarkRate).filter((rate) => rate > 0);
   if (!rates.length) return ["已有现场记录，但查看数不足，暂时算不出互动率基线。"];
+  const medianRate = median(rates);
   const avg = rates.reduce((sum, rate) => sum + rate, 0) / rates.length;
-  const lines = [`自身互动率基线约 ${(avg * 100).toFixed(2)}%，样本 ${rates.length} 条。一次高低都不能当成规律。`];
+  const lines = [
+    `自身互动率中位数约 ${(medianRate * 100).toFixed(2)}%，均值约 ${(avg * 100).toFixed(2)}%，样本 ${rates.length} 条。一次高低都不能当成规律。`,
+  ];
+  if (bookmarkRates.length) {
+    lines.push(`自身收藏率中位数约 ${(median(bookmarkRates) * 100).toFixed(2)}%。收藏率单独看，不并进互动率。`);
+  }
   for (const item of rows.slice(0, 12)) {
     const rate = engagementSnapshot(item.metrics || {}).rate;
     if (!rate) continue;
-    if (rate > avg * 1.5) lines.push(`高于基线：${item.tweetUrl || item.url || "未记录链接"} · ${(rate * 100).toFixed(2)}%`);
-    if (rate < avg * 0.5) lines.push(`低于基线：${item.tweetUrl || item.url || "未记录链接"} · ${(rate * 100).toFixed(2)}%`);
+    if (rate > medianRate * 1.5) lines.push(`高于中位数：${item.tweetUrl || item.url || "未记录链接"} · ${(rate * 100).toFixed(2)}%`);
+    if (rate < medianRate * 0.5) lines.push(`低于中位数：${item.tweetUrl || item.url || "未记录链接"} · ${(rate * 100).toFixed(2)}%`);
+  }
+  if (current?.metrics) {
+    const snap = engagementSnapshot(current.metrics);
+    if (snap.views && views.length) {
+      const medianViews = median(views);
+      if (medianViews) lines.push(`本篇查看约为日常中位数的 ${(snap.views / medianViews).toFixed(1)} 倍。`);
+    }
+    if (snap.views) lines.push(`本篇收藏率 ${snap.bookmarkRateLabel}。`);
   }
   return lines;
 }
@@ -536,12 +565,223 @@ export function publicMetricNotes() {
     "转发数不含引用。引用要单独看。",
     "链接点击和主页点击只在作者后台可见，公开页读不到。",
     "插件只计算公开页能读到的数字，不把估算写成官方数据。",
+    "收藏率按收藏数除以查看数计算，和喜欢、转发分开看。",
   ];
 }
 
 export function authorProfileUrl(handleOrAuthor) {
   const handle = String(handleOrAuthor || "").match(/@[\w]+/);
   return handle ? `https://x.com/${handle[0].slice(1)}` : "";
+}
+
+export function firstContentLine(text) {
+  return String(text || "")
+    .split("\n")
+    .map((line) => line.trim())
+    .find(Boolean) || "";
+}
+
+export function wrapDisplayLines(text, lineWeight) {
+  const width = Math.max(8, Number(lineWeight) || 42);
+  const lines = [];
+  for (const paragraph of String(text || "").split("\n")) {
+    if (!paragraph) {
+      lines.push("");
+      continue;
+    }
+    let current = "";
+    let weight = 0;
+    for (const char of paragraph) {
+      const next = displayWeight(char);
+      if (current && weight + next > width) {
+        lines.push(current);
+        current = char;
+        weight = next;
+      } else {
+        current += char;
+        weight += next;
+      }
+    }
+    if (current) lines.push(current);
+  }
+  return lines;
+}
+
+export function foldPreview(text) {
+  const source = String(text || "").trim();
+  const mobileLines = wrapDisplayLines(source, 42);
+  const desktopLines = wrapDisplayLines(source, 80);
+  const weighted = xWeightedLength(source);
+  const mobileFold = Boolean(source) && (mobileLines.filter(Boolean).length > 5 || weighted > 280);
+  const desktopFold = Boolean(source) && (desktopLines.filter(Boolean).length > 8 || weighted > 280);
+  const notes = [];
+  if (!source) notes.push("草稿是空的，还不能预演折叠线。");
+  else {
+    notes.push(`手机约 ${mobileLines.filter(Boolean).length} 行，桌面约 ${desktopLines.filter(Boolean).length} 行。这是按字宽估算，不是 X 的精确排版。`);
+    if (mobileFold) notes.push("手机时间线大约在第 5 行出现「显示更多」。");
+    if (desktopFold) notes.push("桌面时间线大约在第 8 行出现「显示更多」。");
+    if (!mobileFold && !desktopFold) notes.push("按当前估算，手机和桌面都能在折叠前看完。");
+  }
+  return {
+    mobileVisible: mobileLines.slice(0, 5).join("\n"),
+    mobileHidden: mobileLines.slice(5).join("\n"),
+    desktopVisible: desktopLines.slice(0, 8).join("\n"),
+    desktopHidden: desktopLines.slice(8).join("\n"),
+    mobileLineCount: mobileLines.filter(Boolean).length,
+    desktopLineCount: desktopLines.filter(Boolean).length,
+    mobileFold,
+    desktopFold,
+    notes,
+  };
+}
+
+export function firstLineCheck(text) {
+  const first = firstContentLine(text);
+  const notes = [];
+  if (!first) return { first: "", notes: String(text || "").trim() ? [] : ["草稿是空的。"], ok: false };
+  const hasNumber = /\d/.test(first);
+  const hasTool = /[A-Za-z][A-Za-z0-9.+#-]{1,}|《[^》]+》/.test(first);
+  const hasQuestion = /[？?]/.test(first);
+  const hasJudgment = /不要|应该|其实|结论|建议|先看|只有|不是|失效|有效/.test(first);
+  const hashtags = first.match(/#[\p{L}\p{N}_]+/gu) || [];
+  if (/^(大家好|今天分享|最近发现|说一下|来聊聊|分享一个)/.test(first)) {
+    notes.push("第一行偏寒暄，读者还看不到具体对象或判断。");
+  }
+  if (!hasNumber && !hasTool && !hasQuestion && !hasJudgment) {
+    notes.push("第一行还没有具体工具、问题、数字或判断。");
+  }
+  if (hashtags.length >= 2) notes.push("第一行话题偏多，具体对象更容易被读到。");
+  if ([...first].reduce((sum, char) => sum + displayWeight(char), 0) > 84) {
+    notes.push("第一行偏长，手机折叠前可能只看到半句。");
+  }
+  return { first, hasNumber, hasTool, hasQuestion, hasJudgment, notes, ok: notes.length === 0 };
+}
+
+export function splitLinksToFirstReply(text) {
+  const source = String(text || "").trim();
+  const urls = extractEntities(source).urls;
+  if (!urls.length) return { main: source, reply: "", urls: [] };
+  let main = source;
+  for (const url of urls) main = main.split(url).join("");
+  main = main
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+  const reply = urls.length === 1 ? `延伸阅读：${urls[0]}` : `延伸阅读：\n${urls.join("\n")}`;
+  return { main, reply, urls };
+}
+
+export function reusableStructureNotes(text) {
+  const draft = String(text || "");
+  const notes = [];
+  const hasSteps = /(?:^|\n)\s*(?:\d+[\.\/、\)]|[-*•])\s+\S/.test(draft);
+  const hasList = /清单|步骤|对比|模板|对照/.test(draft);
+  const hasPitfall = /踩坑|不要|避免|失败|注意|边界/.test(draft);
+  if (!hasSteps && !hasList) notes.push("草稿还没有步骤、清单或对比，读者较难收藏后照着做。");
+  if (!hasPitfall && draft.trim().length > 40) notes.push("可以补一个踩坑或适用边界，方便别人复用。");
+  if (!notes.length) notes.push("草稿已有可复用结构。");
+  return notes;
+}
+
+export function angleGapNotes(posts = [], draft = "") {
+  const rows = (posts || [])
+    .map((item) => ({
+      author: item.author || "",
+      text: item.text || item.tweetText || "",
+      first: firstContentLine(item.text || item.tweetText || ""),
+    }))
+    .filter((item) => item.text);
+  if (!rows.length) return ["还没有同类帖。先搜索并读取结果，再对照切口。"];
+  const tokenCount = new Map();
+  for (const row of rows) {
+    for (const token of angleTokens(row.first || row.text)) {
+      tokenCount.set(token, (tokenCount.get(token) || 0) + 1);
+    }
+  }
+  const saturated = [...tokenCount.entries()]
+    .filter(([, count]) => count >= 2)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6);
+  const draftTokens = new Set(angleTokens(firstContentLine(draft) || draft));
+  const overlap = saturated.filter(([token]) => draftTokens.has(token));
+  const lines = [`已对照 ${rows.length} 条同类帖。这是当前结果里的本地对照，不是全网结论。`];
+  if (saturated.length) lines.push(`反复出现的切口：${saturated.map(([token, count]) => `${token}（${count}）`).join("、")}`);
+  else lines.push("当前结果里还没有明显重复的开头切口。");
+  if (overlap.length) lines.push(`草稿首行和已有切口重叠：${overlap.map(([token]) => token).join("、")}。可换一个还没人写的对象、步骤或对照。`);
+  else if (draft.trim()) lines.push("草稿首行和当前同类开头重叠不高，仍请人工确认有没有新信息。");
+  const unusedHints = ["实测步骤", "失败对照", "成本数字", "适用边界", "和旧方案对比"];
+  const unused = unusedHints.filter((hint) => !rows.some((row) => row.text.includes(hint.slice(0, 2))));
+  if (unused.length) lines.push(`还可考虑的空切口：${unused.slice(0, 3).join("、")}。`);
+  return lines;
+}
+
+export function hookLibrary(items = []) {
+  const seen = new Set();
+  const hooks = [];
+  for (const item of items || []) {
+    const line = firstContentLine(item.tweetText || item.text || item.note || "");
+    if (line.length < 8 || seen.has(line)) continue;
+    seen.add(line);
+    hooks.push(line);
+    if (hooks.length >= 8) break;
+  }
+  return hooks;
+}
+
+export function goldenWindowNotes(context = {}, now = Date.now()) {
+  const posted = Date.parse(context.time || "");
+  const notes = [];
+  if (!posted) notes.push("没有读到发帖时间。打开帖子详情后再看黄金窗口。");
+  else {
+    const minutes = Math.max(0, Math.round((now - posted) / 60000));
+    if (minutes <= 30) notes.push(`发布约 ${minutes} 分钟，仍在前 30 分钟窗口。优先回复有信息量的评论。`);
+    else if (minutes <= 60) notes.push(`发布约 ${minutes} 分钟，仍在首小时窗口。`);
+    else notes.push(`已发布约 ${Math.max(1, Math.round(minutes / 60))} 小时。首小时窗口已过，仍可回复提问和补充事实。`);
+  }
+  const replies = context.replies || [];
+  const useful = replies.filter((item) => /[？?]|怎么|如何|数据|步骤|失败|对比/.test(item.text || "")).slice(0, 5);
+  if (useful.length) {
+    notes.push("建议先回这些有信息量的评论：");
+    for (const item of useful) notes.push(`${item.author || "评论"}：${clipText(item.text, 80)}`);
+  } else if (replies.length) {
+    notes.push("当前可见评论里提问和补充还不多，先看完整评论区再决定回哪一条。");
+  } else {
+    notes.push("还没有读到评论。刷新后再看窗口内该回什么。");
+  }
+  notes.push("这里只提醒，不会自动回复。");
+  return notes;
+}
+
+export function postingIntervalNotes(lastPostedAt, now = Date.now()) {
+  const posted = Date.parse(lastPostedAt || "");
+  if (!posted) return ["本机还没有记下上次发帖时间。发出主帖后会开始记录间隔。"];
+  const hours = (now - posted) / 3600000;
+  if (hours < 2) {
+    return [
+      `距离上次主帖约 ${Math.max(1, Math.round(hours * 60))} 分钟。相邻主帖可先隔开 2 到 4 小时，避免自己的帖互相抢推荐。这只是提示，不是平台保证。`,
+    ];
+  }
+  if (hours < 4) return [`距离上次主帖约 ${hours.toFixed(1)} 小时，已过最短间隔，仍建议把当前这条写完整再发。`];
+  return [`距离上次主帖约 ${hours.toFixed(1)} 小时。`];
+}
+
+function median(values) {
+  const sorted = [...values].filter((value) => Number.isFinite(value)).sort((a, b) => a - b);
+  if (!sorted.length) return 0;
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+function displayWeight(char) {
+  return char.codePointAt(0) > 0xff ? 2 : 1;
+}
+
+function angleTokens(text) {
+  const source = String(text || "");
+  const latin = source.match(/[A-Za-z][A-Za-z0-9.+#-]{2,}/g) || [];
+  const cjk = source.match(/[\u4e00-\u9fff]{2,6}/g) || [];
+  return unique([...latin, ...cjk]).slice(0, 8);
 }
 
 function unique(items) {

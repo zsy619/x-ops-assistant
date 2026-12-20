@@ -8,6 +8,7 @@ const SEARCHES_KEY = "xops.savedSearches";
 const LOG_KEY = "xops.opsLog";
 const CHECKLIST_KEY = "xops.checklist";
 const WATCH_KEY = "xops.watch";
+const LAST_POST_KEY = "xops.lastPostAt";
 
 export async function loadSettings() {
   const data = await chrome.storage.local.get(SETTINGS_KEY);
@@ -186,6 +187,17 @@ export async function saveWatchSnapshot(key, snapshot) {
   map[key] = snapshot;
   await chrome.storage.local.set({ [WATCH_KEY]: map });
   return map;
+}
+
+export async function loadLastPostAt() {
+  const data = await chrome.storage.local.get(LAST_POST_KEY);
+  return typeof data[LAST_POST_KEY] === "string" ? data[LAST_POST_KEY] : "";
+}
+
+export async function saveLastPostAt(value) {
+  const next = String(value || new Date().toISOString());
+  await chrome.storage.local.set({ [LAST_POST_KEY]: next });
+  return next;
 }
 
 export async function importBookmarks(items) {
