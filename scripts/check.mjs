@@ -11,8 +11,10 @@ import {
 } from "../src/lib/image-prompt.js";
 import { buildMessages } from "../src/lib/prompts.js";
 import { clipSourceText, detectSourceKind, githubOpenSourceUrl, parseGithubUrl, parseRepoUrl, sourceHomeUrl } from "../src/lib/source.js";
-import { outlineSourceText, temperatureForAction } from "../src/lib/generation.js";
+import { outlineSourceText, promptSourceText, temperatureForAction } from "../src/lib/generation.js";
 import { hasPageContent, normalizePageContext } from "../src/lib/context.js";
+import { threadFillPlan } from "../src/sidepanel/thread.js";
+import { backupSummary } from "../src/sidepanel/backup.js";
 import {
   angleGapNotes,
   buildSearchQueryWithOps,
@@ -110,7 +112,7 @@ assert(content.includes("readTweetText"), "content script joins every visible po
 assert(content.includes("readViews"), "content script reads views from the status timestamp row");
 assert(content.includes('data-article-part="body"'), "content script reads current X articles");
 assert(content.includes("collectContextWhenReady"), "refresh waits for post or article text");
-assert(content.includes('CONTENT_REV = "0.16.0"'), "content script reports the reader revision");
+assert(content.includes('CONTENT_REV = "0.16.2"'), "content script reports the reader revision");
 const sourceReader = readFileSync(new URL("../src/content/source-reader.js", import.meta.url), "utf8");
 assert(sourceReader.includes("#js_content"), "source reader reads WeChat article bodies");
 assert(sourceReader.includes("github-file") && sourceReader.includes("/raw/"), "source reader reads GitHub files");
@@ -119,7 +121,7 @@ assert(sourceReader.includes("readZhihuPage") && sourceReader.includes("readGene
 assert(sourceReader.includes("readVideoPage") && sourceReader.includes("没有读到字幕"), "video sources only use visible title, description, and captions");
 assert(sourceReader.includes("joinedText"), "video captions join every visible subtitle segment");
 assert(sourceReader.includes('meta[name="${property}"]'), "source reader reads both Open Graph and name metadata");
-assert(sourceReader.includes('CONTENT_REV = "0.16.0"'), "source reader reports the reader revision");
+assert(sourceReader.includes('CONTENT_REV = "0.16.2"'), "source reader reports the reader revision");
 assert(sourceReader.includes("startTracking"), "source reader follows in-page navigation");
 assert(sourceReader.includes("emitGeneration"), "source reader ignores stale page reads after navigation");
 assert(sourceReader.includes("请打开一篇掘金文章后再刷新"), "source reader rejects Juejin homepages");
@@ -161,7 +163,7 @@ assert(sidepanel.includes("generateWithModel"), "side panel waits for the model 
 assert(sidepanel.includes("chatCompletion"), "side panel calls the model directly");
 assert(sidepanel.includes("getRefreshTab"), "refresh reads the source tab currently on screen");
 assert(sidepanel.includes("isReadableSourceUrl"), "refresh accepts WeChat and GitHub tabs");
-assert(sidepanel.includes("ensureGithubTweetDraft"), "GitHub drafts are normalized to end with the open-source address");
+assert(sidepanel.includes("ensureSourceTweetDraft"), "GitHub drafts are normalized to end with the open-source address");
 assert(sidepanel.includes("X_ONLY_BUTTON_IDS"), "X engagement stays disabled on external sources");
 assert(sidepanel.includes("没有打开的 X 标签页"), "publish asks for an X tab instead of writing into the source page");
 assert(sidepanel.includes("ensurePublishTab") && sidepanel.includes("https://x.com/compose/post"), "fill and send open the X composer when none is already open");
@@ -186,7 +188,10 @@ assert(sidepanelCss.includes("min-height: 0"), "side panel scroll region can shr
 assert(sidepanelCss.includes("::-webkit-scrollbar"), "side panel shows a visible scrollbar");
 assert(sidepanelCss.includes("overflow-y: scroll"), "side panel keeps the scrollbar visible");
 assert(sidepanelHtml.indexOf('class="scroll"') < sidepanelHtml.indexOf('class="context-strip"'), "current post sits inside the page scroll region");
-assert(manifest.version === "0.16.0", "manifest version matches the reader revision");
+assert(manifest.version === "0.16.2", "manifest version matches the reader revision");
+assert(sidepanelHtml.includes('id="analysisToDraftBtn"'), "analysis can be turned into a publishable draft");
+assert(sidepanel.includes("skipProofImages"), "proof claims can skip generated images");
+assert(sidepanel.includes("markLibraryPublished"), "publishing marks the matching library item as published");
 assert(sidepanelHtml.includes('id="cancelGenerateBtn"'), "generation can be cancelled from the overlay");
 assert(sidepanel.includes("temperatureForAction"), "generation uses per-action temperature");
 assert(sidepanel.includes("EXPORT_BACKUP"), "side panel can export a full local backup");
@@ -357,10 +362,23 @@ assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: 
 assert(githubOpenSourceUrl("https://github.com/x-half/voice-clone-tts/blob/main/README.md") === "https://github.com/x-half/voice-clone-tts", "GitHub open-source URL collapses file pages to the repo");
 assert(sourceHomeUrl("https://gitlab.com/group/proj/-/blob/main/README.md", "gitlab") === "https://gitlab.com/group/proj", "GitLab open-source URL collapses file pages to the repo");
 assert(temperatureForAction("check", 0.7) === 0.3, "publish checks use a lower temperature");
+assert(temperatureForAction("recreate", 0) === 0, "temperature 0 stays 0");
+assert(threadFillPlan("1/ 先看功能\n\n2/ 再看来源").text === "先看功能", "thread fill starts with the first part");
+assert(threadFillPlan("1/ 先看功能\n\n2/ 再看来源", 1).label === "2/2", "thread fill can advance to the next part");
+assert(backupSummary({ library: [1], bookmarks: [], drafts: [1, 2] }).includes("素材 1 条"), "backup summary counts local records");
+assert(readFileSync(new URL("../test/fixtures/wechat.html", import.meta.url), "utf8").includes('id="js_content"'), "WeChat fixture keeps the article body marker");
+assert(readFileSync(new URL("../test/fixtures/github-readme.html", import.meta.url), "utf8").includes("markdown-body"), "GitHub fixture keeps the README marker");
+assert(readFileSync(new URL("../test/fixtures/x-status.html", import.meta.url), "utf8").includes('data-testid="tweetText"'), "X fixture keeps the status text marker");
+assert(sourceReader.includes("flushEmit") && sourceReader.includes("400"), "source reader debounces DOM-driven refreshes");
+assert(!sourceReader.includes("history[method]"), "source reader no longer patches page history methods");
+assert(sidepanel.includes("填下一条") || sidepanelHtml.includes("填下一条"), "thread drafts can fill the next part");
+assert(sidepanel.includes("分析已写入分析区"), "analyze results stay in the analysis pane");
+assert(llm.includes("include_usage"), "streamed completions request token usage");
 assert(outlineSourceText("a".repeat(2000)).includes("材料提纲"), "long source text is outlined before prompting");
 assert(hasPageContent({ tweetText: "正文" }), "normalized page context treats tweet text as readable");
 assert(normalizePageContext({ pageText: "材料", url: "https://example.com" }).tweetText === "材料", "page text fills missing tweet text");
-assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "github", url: "https://github.com/x-half/voice-clone-tts", tweetText: "README" } }).some((item) => item.content.includes("清单体") && item.content.includes("开源地址：https://github.com/x-half/voice-clone-tts")), "GitHub recreate asks for an X tweet with a list body and open-source footer");
+assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "github", url: "https://github.com/x-half/voice-clone-tts", tweetText: "README" } }).some((item) => item.content.includes("不能有任何遗漏") && item.content.includes("开源地址：https://github.com/x-half/voice-clone-tts")), "GitHub recreate asks for a complete list and an open-source footer");
+assert(promptSourceText(`${"功能说明\n".repeat(400)}`, { sourceKind: "github" }).includes("功能说明") && !promptSourceText(`${"功能说明\n".repeat(400)}`, { sourceKind: "github" }).includes("材料提纲"), "GitHub prompts keep the full source instead of an outline");
 assert(ensureGithubTweetDraft("一段参考音频就能克隆声音。\n\nhttps://github.com/x-half/voice-clone-tts", { sourceKind: "github", url: "https://github.com/x-half/voice-clone-tts" }).endsWith("开源地址：https://github.com/x-half/voice-clone-tts"), "GitHub drafts always end with the open-source address");
 assert(localPublishCheck("能克隆声音。\n- 一段参考音频\n- 自备 clip\n\n开源地址：https://github.com/x-half/voice-clone-tts", { sourceKind: "github", url: "https://github.com/x-half/voice-clone-tts", tweetText: "README 很长而且完全不同" }).issues.every((item) => !item.includes("最后一行") && !item.includes("来源链接")), "GitHub drafts with a list and footer pass the source checks");
 assert(localPublishCheck("能克隆声音。", { sourceKind: "github", url: "https://github.com/x-half/voice-clone-tts", tweetText: "README 很长而且完全不同" }).issues.some((item) => item.includes("最后一行")), "GitHub drafts without the open-source footer are flagged");

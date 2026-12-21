@@ -3,7 +3,7 @@
   if (isSameLiveSession()) return;
   teardownPreviousSession();
 
-  const CONTENT_REV = "0.16.0";
+  const CONTENT_REV = "0.16.2";
   const CONTENT_MESSAGE_TYPES = new Set([
     "PING",
     "GET_PAGE_CONTEXT",
@@ -188,8 +188,7 @@ async function collectContextWhenReady() {
     const context = collectContext();
     if (context.tweetText || !["status", "article"].includes(context.pageKind)) {
       if (["status", "article"].includes(context.pageKind) && context.replies.length < 3) {
-        window.scrollBy(0, 480);
-        await sleep(280);
+        await sleep(400);
         return collectContext();
       }
       return context;
@@ -198,7 +197,7 @@ async function collectContextWhenReady() {
   }
   const fallback = collectContext();
   if (!fallback.tweetText && ["status", "article"].includes(fallback.pageKind)) {
-    fallback.readError = "没有读到帖子正文。X 页面结构可能已变化，请刷新后再试，或先选中文字。";
+    fallback.readError = "没有读到当前帖正文。请确认打开的是这条帖的详情页，刷新后再试，或先选中文字。";
   }
   return fallback;
 }
@@ -230,7 +229,7 @@ function findPrimaryTweet(articles = listTweets()) {
     const matched = statusId
       ? articles.find((node) => tweetUrlOf(node).includes(statusId) || readTweet(node).url.includes(statusId))
       : null;
-    return matched || articles[0];
+    return matched || null;
   }
   if (pinnedArticle && articles.includes(pinnedArticle)) return pinnedArticle;
   const focused = articles.find((node) => node.matches(":hover"));
@@ -1006,10 +1005,13 @@ function clickTweetAction(testid, alreadyTestid, doneLabel) {
 }
 
 async function verifyTweetAction(alreadyTestid) {
-  await sleep(350);
-  const root = actionRoot();
   if (!alreadyTestid) return true;
-  return Boolean(root?.querySelector(`[data-testid="${alreadyTestid}"]`));
+  for (let i = 0; i < 6; i += 1) {
+    await sleep(250);
+    const root = actionRoot();
+    if (root?.querySelector(`[data-testid="${alreadyTestid}"]`)) return true;
+  }
+  return false;
 }
 
 async function confirmTweetAction(testid, alreadyTestid, doneLabel) {

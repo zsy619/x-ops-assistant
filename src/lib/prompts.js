@@ -1,5 +1,5 @@
 import { classifyImageIntent } from "./image-prompt.js";
-import { outlineSourceText, PROMPT_VERSION } from "./generation.js";
+import { promptSourceText, PROMPT_VERSION } from "./generation.js";
 import { githubOpenSourceUrl, sourceHomeUrl } from "./source.js";
 
 const TONE_HINT = {
@@ -160,18 +160,18 @@ function githubTweetInstruction(action, context = {}) {
   const common = [
     "写成可直接发布的 X 推文，不要写成 README 摘要、公众号长文或项目说明书。",
     "第一行只写一句钩子，点出仓库能做什么或适合谁。不要寒暄，不要写「今天分享」「最近发现」「GitHub 开源项目」。",
-    "中间把提取到的要点写成清单体，每行一条，以「- 」开头。优先写它是什么、解决什么、怎么用、限制或适用边界。",
+    "中间把材料里出现的全部内容写成清单体，每行一条，以「- 」开头。功能、用法、参数、步骤、依赖、示例、限制、适用边界都要单独成条。材料有多少项就写多少条，不要合并，不要只挑重点，不要遗漏任何一项。",
     `最后一行必须单独写成「${footer}」。这一行后面不要再写任何内容，也不要改成「来源」「链接」或只贴裸链。`,
     "只根据给定页面材料，不编造测试结果、性能数据、Star、下载量或未出现的功能。不要输出可提交的代码补丁，不要用 Markdown 标题、代码块或表情堆砌。",
-    "短句、分行、信息密度高。不要按固定字数截断；一条说不完就改成线程，线程最后一行仍必须是开源地址。",
+    "短句、分行、信息密度高。不要按固定字数截断；一条说不完就改成线程，线程合计仍要覆盖全部要点，最后一行仍必须是开源地址。",
   ];
   if (action === "shorten") {
-    return `任务：把当前 GitHub 材料压成一条更短的 X 推文。${common.join("")}清单保留 3 到 4 条最关键的要点。`;
+    return `任务：把当前仓库材料改写成更短的 X 推文。可以缩短措辞，但不能删掉材料里的任何一项。${common.join("")}`;
   }
   if (action === "thread") {
-    return `任务：把当前 GitHub 材料扩成适合 X 的短线程。第 1 条是钩子，中间各条继续用清单体补要点，最后一条收束并保留开源地址。${common.join("")}`;
+    return `任务：把当前仓库材料写成适合 X 的线程。第 1 条是钩子，后面用清单体覆盖全部要点，最后一条收束并保留开源地址。${common.join("")}`;
   }
-  return `任务：先从材料里抽出功能、用法和限制，再基于当前仓库材料做二次创作，写成一条可发布的 X 推文。${common.join("")}`;
+  return `任务：基于当前仓库材料做二次创作，写成可发布的 X 推文。清单必须覆盖材料中的全部内容，不能有任何遗漏。${common.join("")}`;
 }
 
 function githubRepoUrlFromContext(context = {}) {
@@ -190,7 +190,7 @@ function formatContext(context = {}) {
     context.sourceKind ? `材料来源：${context.sourceKind}` : "",
     context.url ? `页面 URL：${context.url}` : "",
     context.author ? `作者：${context.author}` : "",
-    context.tweetText ? `${context.sourceKind && context.sourceKind !== "x" ? "当前材料正文" : "当前帖正文"}：\n${outlineSourceText(context.tweetText)}` : "",
+    context.tweetText ? `${context.sourceKind && context.sourceKind !== "x" ? "当前材料正文" : "当前帖正文"}：\n${promptSourceText(context.tweetText, context)}` : "",
     replies ? `相关评论：\n${replies}` : "",
     context.selection && context.selection !== context.tweetText ? `用户选中文本：\n${context.selection}` : "",
     context.pageKind ? `页面类型：${context.pageKind}` : "",

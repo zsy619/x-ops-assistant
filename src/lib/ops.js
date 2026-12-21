@@ -259,10 +259,14 @@ export function localPublishCheck(text, context = {}) {
     const last = draft.split("\n").map((line) => line.trim()).filter(Boolean).at(-1) || "";
     const label = repoKinds.includes(context.sourceKind) ? "开源地址" : "项目地址";
     if (!new RegExp(`^(?:${label}|Source|Project)[:：]\\s*\\S+`).test(last) || (homeUrl && !draftKeepsSource(last, homeUrl))) {
-      issues.push(`${context.sourceKind === "github" ? "GitHub" : "当前"} 草稿最后一行必须写成「${label}：」加来源链接。`);
+      issues.push(`${({ github: "GitHub", gitlab: "GitLab", gitee: "Gitee", npm: "npm", pypi: "PyPI", huggingface: "Hugging Face" }[context.sourceKind] || "当前")}草稿最后一行必须写成「${label}：」加来源链接。`);
     }
     if (repoKinds.includes(context.sourceKind) && !/(?:^|\n)\s*[-•*]\s+\S/.test(draft)) {
       issues.push("仓库草稿中间最好用清单体列出提取到的要点。");
+    }
+    if (repoKinds.includes(context.sourceKind)) {
+      const coverage = sourceCoverageIssue(draft, context.tweetText || context.pageText || "");
+      if (coverage) issues.push(coverage);
     }
   } else if (draft && context.sourceKind && context.sourceKind !== "x" && sourceUrl && !draftKeepsSource(draft, sourceUrl)) {
     issues.push("外部材料改写后应保留来源链接，方便读者核对。");
@@ -335,8 +339,8 @@ export function localPublishCheck(text, context = {}) {
   if (/模板|感谢关注|欢迎交流/.test(draft) && draft.length < 30) {
     issues.push("回复偏模板腔，建议针对对方原话补一句具体信息。");
   }
-  if (/\d{2,}/.test(draft) || /https?:\/\//.test(draft)) {
-    issues.push("草稿含数字或链接，发出前请再核对来源。");
+  if ((/\d{3,}/.test(draft) || /https?:\/\//.test(draft)) && draft.length > 80) {
+    issues.push("草稿含较长数字或链接，发出前请再核对来源。");
   }
   if (context.needsRealProof) {
     issues.push("这条主张适合配真实截图或数据图。生图不能冒充证据。");
@@ -354,9 +358,23 @@ export function localPublishCheck(text, context = {}) {
   };
 }
 
+export function sourceCoverageIssue(draft = "", source = "") {
+  const headings = String(source || "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => /^#{1,3}\s+\S/.test(line) && !/^#{1,3}\s+(table of contents|目录|license|许可证)$/i.test(line));
+  const bullets = String(draft || "")
+    .split("\n")
+    .filter((line) => /^\s*[-•*]\s+\S/.test(line));
+  if (headings.length >= 3 && bullets.length < headings.length) {
+    return `材料有 ${headings.length} 个小节，清单只有 ${bullets.length} 条，可能有遗漏。请按原文小节补全。`;
+  }
+  return "";
+}
+
 export function publishFixFor(issue = "") {
   if (/开源地址|项目地址|来源链接/.test(issue)) return { issue, action: "append-source" };
-  if (/清单体/.test(issue)) return { issue, action: "need-list" };
+  if (/清单体|可能有遗漏/.test(issue)) return { issue, action: "need-list" };
   if (/外链可能打断/.test(issue)) return { issue, action: "split-link" };
   if (/真实截图/.test(issue)) return { issue, action: "need-real-image" };
   return null;

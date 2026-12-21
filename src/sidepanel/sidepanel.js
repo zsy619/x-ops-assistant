@@ -1,6 +1,9 @@
 import { PROVIDER_PRESETS } from "../lib/defaults.js";
 import { chatCompletion, generateImage } from "../lib/llm.js";
+import { hasPageContent as contextHasPageContent, normalizePageContext as normalizeSharedContext, pageBodyText as sharedPageBodyText, samePageContext as sharedSamePageContext } from "../lib/context.js";
 import { temperatureForAction, usageLabel } from "../lib/generation.js";
+import { backupSummary } from "./backup.js";
+import { threadFillPlan } from "./thread.js";
 import {
   classifyImageIntent,
   composeXImagePrompt,
@@ -24,7 +27,6 @@ import {
   classifyMention,
   conversationSearchQuery,
   draftLengthAdvice,
-  ensureGithubTweetDraft,
   engagementSnapshot,
   extractEntities,
   filterReplies,
@@ -186,6 +188,8 @@ const els = {
   busyLockMeta: document.getElementById("busyLockMeta"),
   variantChips: document.getElementById("variantChips"),
   analysisPane: document.getElementById("analysisPane"),
+  analysisToDraftBtn: document.getElementById("analysisToDraftBtn"),
+  skipProofImageBtn: document.getElementById("skipProofImageBtn"),
   voicePreset: document.getElementById("voicePreset"),
   settingsImageModel: document.getElementById("settingsImageModel"),
   redrawImageBtn: document.getElementById("redrawImageBtn"),
@@ -222,6 +226,7 @@ const els = {
   fillReplyBtn: document.getElementById("fillReplyBtn"),
   sendReplyBtn: document.getElementById("sendReplyBtn"),
   fillPostBtn: document.getElementById("fillPostBtn"),
+  fillNextThreadBtn: document.getElementById("fillNextThreadBtn"),
   sendPostBtn: document.getElementById("sendPostBtn"),
   saveBtn: document.getElementById("saveBtn"),
   hint: document.getElementById("hint"),
@@ -409,6 +414,7 @@ let userComposerHeight = 0;
 let draftImageState = null;
 let imagePreviewIndex = 0;
 let generationAbort = null;
+let threadFillIndex = 0;
 let lastImagePlan = null;
 let lastImagePrompts = [];
 let lockedImageIndexes = new Set();
@@ -607,6 +613,9 @@ function bindWorkspace() {
   els.copyBtn.addEventListener("click", () => runSafe(copyOutput));
   els.fillReplyBtn.addEventListener("click", () => runSafe(() => fillComposer("reply")));
   els.fillPostBtn.addEventListener("click", () => runSafe(() => fillComposer("post")));
+  els.fillNextThreadBtn?.addEventListener("click", () => runSafe(() => fillComposer("post", { nextThread: true })));
+  els.analysisToDraftBtn?.addEventListener("click", () => runSafe(writeAnalysisAsDraft));
+  els.skipProofImageBtn?.addEventListener("click", skipProofImages);
   els.sendReplyBtn.addEventListener("click", () => runSafe(() => sendDraft("reply")));
   els.sendPostBtn.addEventListener("click", () => runSafe(() => sendDraft("post")));
   els.saveBtn.addEventListener("click", () => runSafe(saveOutput));
@@ -949,7 +958,7 @@ function applyTheme(mode) {
 }
 
 function showVersion() {
-  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.16.0";
+  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.16.2";
   if (els.appVersion) els.appVersion.textContent = `v${version}`;
 }
 
@@ -1287,27 +1296,19 @@ async function refreshSearchIfNeeded() {
 }
 
 function pageBodyText(context = currentContext) {
-  const tweetText = String(context?.tweetText || "").trim();
-  if (tweetText) return tweetText;
-  if (context?.sourceKind && context.sourceKind !== "x") return String(context?.pageText || "").trim();
-  if (["status", "article"].includes(context?.pageKind)) return String(context?.pageText || "").trim();
-  return String(context?.selection || "").trim();
+  return sharedPageBodyText(context || {});
 }
 
 function hasPageContent(context = currentContext) {
-  return Boolean(pageBodyText(context));
+  return contextHasPageContent(context || {});
 }
 
 function samePageContext(left = {}, right = {}) {
-  const leftUrl = left.tweetUrl || left.url || "";
-  const rightUrl = right.tweetUrl || right.url || "";
-  return Boolean(leftUrl && rightUrl && leftUrl === rightUrl);
+  return sharedSamePageContext(left, right);
 }
 
 function normalizePageContext(context = {}) {
-  const next = { ...context };
-  if (!String(next.tweetText || "").trim()) next.tweetText = pageBodyText(next);
-  return next;
+  return normalizeSharedContext(context);
 }
 
 async function ensurePageContent() {
@@ -1406,7 +1407,10 @@ function renderContext(context) {
   if (els.saveSourceBtn) els.saveSourceBtn.hidden = false;
   if (els.recreateBtn) els.recreateBtn.textContent = isXSource(context) ? "二创" : "改写成 X";
   const repliesTab = document.querySelector('#tabBar button[data-tab="replies"]');
-  if (repliesTab) repliesTab.disabled = !isXSource(context);
+  if (repliesTab) {
+    repliesTab.disabled = !isXSource(context);
+    repliesTab.title = isXSource(context) ? "" : "外部材料不能直接发评论，请先改写成 X 草稿。";
+  }
   if (els.likeBtn) els.likeBtn.textContent = context.liked ? "已喜欢" : "喜欢";
   if (els.repostBtn) els.repostBtn.textContent = context.reposted ? "已转发" : "转发";
   const snap = engagementSnapshot(context.metrics || {});
@@ -1651,7 +1655,7 @@ async function generate(action) {
     return;
   }
   rememberDraft();
-  if (els.output.value.trim() && ["analyze", "rewrite", "recreate", "post", "quote", "translate", "brand", "variants"].includes(action)) {
+  if (els.output.value.trim() && ["analyze", "rewrite", "recreate", "post", "quote", "translate", "brand", "variants", "hook", "headlines"].includes(action)) {
     const ok = await confirmAction("覆盖当前草稿？", "草稿区已有内容。继续生成会替换现有草稿。");
     if (!ok) {
       thawGenerationContent();
@@ -1667,6 +1671,7 @@ async function generate(action) {
       setHint(PAGE_REQUIRED_HINT, true);
       return;
     }
+    document.body.dataset.lastAction = action;
     const generationContext = buildGenerationContext(action);
     generationAbort = new AbortController();
     const result = await generateWithModel({
@@ -1699,6 +1704,7 @@ async function generate(action) {
         els.analysisPane.hidden = false;
         els.analysisPane.textContent = draftText;
       }
+      if (els.analysisToDraftBtn) els.analysisToDraftBtn.hidden = false;
       switchTab("ops");
     } else if (action === "variants" || action === "hook" || action === "headlines") {
       renderVariantChips(draftText);
@@ -1710,7 +1716,12 @@ async function generate(action) {
       if (action === "recreate") {
         if (selectedImageCount() === 0) {
           renderDraftImages(null);
+        } else if (classifyImageIntent(draftText, generationContext).intent === "proof") {
+          renderDraftImages(null);
+          if (els.skipProofImageBtn) els.skipProofImageBtn.hidden = false;
+          setHint("这条主张适合真实截图或数据图。已跳过生图，请改附真图。", true);
         } else {
+          if (els.skipProofImageBtn) els.skipProofImageBtn.hidden = true;
           try {
             await generateDraftImage(draftText);
           } catch (error) {
@@ -1734,7 +1745,7 @@ async function generate(action) {
       setHint(
         [
           action === "analyze"
-            ? "分析已写入草稿区。"
+            ? "分析已写入分析区，不会覆盖可发布草稿。"
             : action === "keywords"
               ? "已用 AI 生成搜索标签。可多选后组合查询。"
               : action === "recreate"
@@ -1925,7 +1936,7 @@ function activeGenerationContext() {
 }
 
 function formatPublishDraft(action, text, context = {}) {
-  if (["github", "gitlab", "gitee", "npm", "pypi", "huggingface"].includes(context?.sourceKind) && ["post", "rewrite", "recreate", "thread", "shorten", "translate", "brand", "variants"].includes(action)) {
+  if (["github", "gitlab", "gitee", "npm", "pypi", "huggingface"].includes(context?.sourceKind) && ["post", "rewrite", "recreate", "thread", "shorten", "translate", "brand"].includes(action)) {
     return ensureSourceTweetDraft(text, { ...context, language: els.language?.value || "zh" });
   }
   return String(text || "");
@@ -2088,12 +2099,19 @@ async function copyOutput() {
   setHint("已复制到剪贴板。");
 }
 
-async function fillComposer(mode) {
+async function fillComposer(mode, options = {}) {
   if (!(await ensurePageContent())) return;
   const text = els.output.value.trim();
   if (!text) return setHint("还没有可填入的草稿。", true);
-  const threadParts = mode === "post" ? splitThread(text) : [];
-  const fillText = threadParts.length >= 2 ? threadParts[0] : text;
+  if (!options.nextThread) threadFillIndex = 0;
+  else threadFillIndex += 1;
+  const plan = mode === "post" ? threadFillPlan(text, threadFillIndex) : { text, parts: [], index: 0, done: true, label: "" };
+  if (options.nextThread && plan.parts.length < 2) return setHint("当前草稿不是线程，没有下一条。", true);
+  if (options.nextThread && threadFillIndex >= plan.parts.length) {
+    threadFillIndex = plan.parts.length - 1;
+    return setHint("线程已经填到最后一条。", true);
+  }
+  const fillText = plan.text;
   const images = mode === "reply" ? [] : await draftImagesForPublish();
   const ok = await confirmAction(
     mode === "reply" ? "确认写入回复框？" : "确认写入发帖弹窗？",
@@ -2128,15 +2146,18 @@ async function fillComposer(mode) {
     }
     if (!response?.ok) throw new Error(response?.error || "填入失败");
     const step = response.result?.step ? `步骤：${response.result.step}。` : "";
+    const altNote = images.length ? (response.result?.altWrote ? "替代文本已写入。" : "替代文本没有写上，请在发帖框里手动补。") : "";
+    const threadNote = plan.label ? `线程 ${plan.label}。${plan.done ? "" : "确认发出后可点「填下一条」。"}` : "";
+    if (els.fillNextThreadBtn) els.fillNextThreadBtn.hidden = !(plan.parts.length >= 2 && !plan.done);
     setHint(
       response.result?.filled
         ? mode === "reply"
           ? "已写入当前帖的回复框，请你再确认是否发送。"
           : response.result?.attached
-            ? `已写入发帖弹窗，并插入 ${response.result.attached} 张配图。请你再确认是否发送。`
+            ? `${threadNote}已写入发帖弹窗，并插入 ${response.result.attached} 张配图。${altNote}请你再确认是否发送。`
             : images.length
-              ? `${step}${response.result?.mediaReason || "文字已写入发帖弹窗，但配图没有插入。"}`
-              : `${step}已写入发帖弹窗，请你再确认是否发送。`
+              ? `${step}${threadNote}${response.result?.mediaReason || "文字已写入发帖弹窗，但配图没有插入。"}${altNote}`
+              : `${step}${threadNote}已写入发帖弹窗，请你再确认是否发送。`
         : `${step}${response.result?.reason || "填入失败"}`
     );
   } catch (error) {
@@ -2148,6 +2169,8 @@ async function sendDraft(mode) {
   if (!(await ensurePageContent())) return;
   const text = els.output.value.trim();
   if (!text) return setHint("还没有可发送的草稿。", true);
+  const plan = mode === "post" ? threadFillPlan(text, threadFillIndex) : { text, parts: [], label: "", done: true };
+  const sendText = plan.text || text;
   const label = mode === "reply" ? "评论" : "帖子";
   if (previewMode) {
     const ok = await confirmAction(`确认发送这条${label}？`, "预览模式不会真的发到 X，只演示确认步骤。");
@@ -2166,16 +2189,24 @@ async function sendDraft(mode) {
     await focusTab(tab.id);
     const response = await sendComposerPayload(tab.id, {
       type: "SUBMIT_COMPOSER",
-      payload: { text, mode, images, alt: draftImageState?.alt || "" },
+      payload: { text: sendText, mode, images, alt: draftImageState?.alt || "" },
     });
     if (!response?.ok) throw new Error(response?.error || "发送失败");
     if (response.result?.submitted) {
       if (mode === "post") {
         lastPostAt = new Date().toISOString();
         await send("SAVE_LAST_POST_AT", { value: lastPostAt });
-        await rememberDraftHistory("published", `${text}\n${currentContext?.tweetUrl || ""}`);
+        await rememberDraftHistory("published", sendText);
+        await markLibraryPublished(currentContext?.url || currentContext?.tweetUrl || "");
       }
-      setHint(`已提交${label}。请在 X 页面确认是否发出。`);
+      const sourceUrl = currentContext?.tweetUrl || currentContext?.url || "";
+      const threadNote = plan.label ? `线程 ${plan.label}。` : "";
+      const altNote = images.length ? (response.result?.altWrote ? "替代文本已写入。" : "替代文本没有写上。") : "";
+      const sourceNote = currentContext?.sourceKind && currentContext.sourceKind !== "x" && sourceUrl
+        ? `来源页还在：${sourceUrl}`
+        : "";
+      if (els.fillNextThreadBtn) els.fillNextThreadBtn.hidden = !(plan.parts.length >= 2 && !plan.done);
+      setHint([`已提交${label}。请在 X 页面确认是否发出。`, threadNote, altNote, sourceNote].filter(Boolean).join(" "));
     } else {
       setHint(response.result?.reason || "已填入，但还没有发出。", true);
     }
@@ -2201,6 +2232,14 @@ async function saveCurrentMaterial() {
   });
   await renderLibrary();
   setHint("已把当前材料收入素材库。");
+}
+
+async function markLibraryPublished(url) {
+  if (previewMode || !url) return;
+  const items = await send("GET_LIBRARY");
+  const hit = items.find((item) => item.url === url);
+  if (!hit) return;
+  await send("UPDATE_LIBRARY_ITEM", { id: hit.id, patch: { status: "已发布" } });
 }
 
 async function saveOutput() {
@@ -2999,16 +3038,19 @@ function setHint(text, isError = false) {
 
 function rememberDraft() {
   const text = els.output.value;
-  if (!text.trim()) return;
-  if (draftUndoStack[draftUndoStack.length - 1] === text) return;
-  draftUndoStack.push(text);
+  if (!text.trim() && !draftImageState) return;
+  const snapshot = { text, images: draftImageState };
+  const last = draftUndoStack[draftUndoStack.length - 1];
+  if (last && last.text === text) return;
+  draftUndoStack.push(snapshot);
   if (draftUndoStack.length > 20) draftUndoStack.shift();
 }
 
 function undoDraft() {
   const previous = draftUndoStack.pop();
   if (previous == null) return setHint("没有可撤销的草稿。", true);
-  els.output.value = previous;
+  els.output.value = typeof previous === "string" ? previous : previous.text;
+  renderDraftImages(typeof previous === "string" ? draftImageState : previous.images);
   updateCharCount();
   setHint("已回到上一版草稿。");
 }
@@ -3285,11 +3327,20 @@ function renderInsight(lines, fixes = []) {
       const fix = fixes.find((item) => item.issue === line);
       if (fix?.action === "append-source") {
         card.append(makeButton("补上来源", "tonal", () => {
-          els.output.value = formatPublishDraft("recreate", els.output.value, currentContext || {});
+          els.output.value = appendMissingSource(els.output.value, currentContext || {});
           updateCharCount();
         }));
       }
       if (fix?.action === "split-link") card.append(makeButton("拆到一楼", "tonal", splitDraftLinks));
+      if (fix?.action === "need-list") {
+        card.append(makeButton("改成清单体", "tonal", () => {
+          els.output.value = toBulletList(els.output.value);
+          updateCharCount();
+        }));
+      }
+      if (fix?.action === "need-real-image") {
+        card.append(makeButton("改附真图", "tonal", skipProofImages));
+      }
       return card;
     })
   );
@@ -3776,29 +3827,77 @@ async function markChecklist(id) {
   await renderChecklist();
 }
 
+function splitCandidates(text) {
+  const source = String(text || "").trim();
+  const numbered = source
+    .split(/(?:^|\n)\s*\d+[\.\/、\)]\s*/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (numbered.length >= 2) return numbered;
+  return source
+    .split(/\n{2,}/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
 function firstVariant(text) {
-  return String(text || "")
-    .split(/\n+/)
-    .map((line) => line.replace(/^\s*\d+[\.\/、\)]\s*/, "").trim())
-    .find(Boolean) || "";
+  return splitCandidates(text)[0] || "";
 }
 
 function renderVariantChips(text) {
   if (!els.variantChips) return;
-  const items = String(text || "")
-    .split(/\n+/)
-    .map((line) => line.replace(/^\s*\d+[\.\/、\)]\s*/, "").trim())
-    .filter(Boolean);
+  const items = splitCandidates(text);
   els.variantChips.hidden = !items.length;
   els.variantChips.replaceChildren(
     ...items.map((item, index) =>
       makeButton(`候选 ${index + 1}`, "tonal", () => {
         rememberDraft();
-        els.output.value = item;
+        const hookOnly = /^(hook|headlines)$/.test(document.body.dataset.lastAction || "");
+        els.output.value = hookOnly && els.output.value.trim()
+          ? replaceFirstLine(els.output.value, item.split("\n")[0])
+          : formatPublishDraft("recreate", item, currentContext || {});
         updateCharCount();
       })
     )
   );
+}
+
+function replaceFirstLine(draft, line) {
+  const lines = String(draft || "").split("\n");
+  const index = lines.findIndex((item) => item.trim());
+  if (index < 0) return line;
+  lines[index] = line;
+  return lines.join("\n");
+}
+
+function toBulletList(text) {
+  const lines = String(text || "").split("\n").map((line) => line.trim()).filter(Boolean);
+  if (lines.length < 2) return String(text || "");
+  const [first, ...rest] = lines;
+  const footer = /^(开源地址|项目地址|Source|Project)[:：]/.test(rest.at(-1) || "") ? rest.pop() : "";
+  const bullets = rest.map((line) => (/^[-•*]\s+/.test(line) ? line : `- ${line}`));
+  return [first, "", ...bullets, footer ? `\n${footer}` : ""].filter((line, index, all) => line || all[index - 1]).join("\n").trim();
+}
+
+function appendMissingSource(text, context = {}) {
+  const drafted = formatPublishDraft("recreate", text, context);
+  const url = String(context.tweetUrl || context.url || "").trim();
+  if (!url || drafted.includes(url) || drafted.includes(url.replace(/^https?:\/\//, ""))) return drafted;
+  return `${drafted}\n\n来源：${url}`;
+}
+
+async function writeAnalysisAsDraft() {
+  const analysis = els.analysisPane?.textContent.trim();
+  if (!analysis) return setHint("还没有可改写的分析。", true);
+  els.instruction.value = `根据这段分析写一条可发布草稿：${analysis.slice(0, 400)}`;
+  await generate("recreate");
+}
+
+function skipProofImages() {
+  renderDraftImages(null);
+  if (els.imageCount) els.imageCount.value = "0";
+  if (els.skipProofImageBtn) els.skipProofImageBtn.hidden = true;
+  setHint("已跳过生图。请下载或附上真实截图后再发。");
 }
 
 function applyVoicePreset() {
@@ -3842,6 +3941,12 @@ async function importFullBackup() {
   const file = els.importBackupFile?.files?.[0];
   if (!file) return;
   const payload = JSON.parse(await file.text());
+  const ok = await confirmAction("确认导入这份备份？", `${backupSummary(payload)}\n导入会覆盖本机素材、收藏和草稿。API Key 不会被改掉。`);
+  if (!ok) {
+    els.importBackupFile.value = "";
+    setHint("已取消导入备份。");
+    return;
+  }
   await send("IMPORT_BACKUP", payload);
   els.importBackupFile.value = "";
   await renderLibrary();

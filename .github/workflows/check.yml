@@ -13,3 +13,6 @@ jobs:
         with:
           node-version: "22"
       - run: npm run check
+      - run: npm run audit
+      - run: npm run pack
+      - run: node dist/unpacked/scripts/check.mjs

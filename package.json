@@ -1,12 +1,13 @@
 {
   "name": "x-ops-assistant",
-  "version": "0.16.0",
+  "version": "0.16.2",
   "private": true,
   "type": "module",
   "description": "X 运营助手 Chrome 右侧栏插件",
   "scripts": {
     "check": "node scripts/check.mjs",
     "catalog": "node scripts/build-catalog.mjs",
-    "pack": "rsync -a --delete src/ dist/unpacked/src/ && mkdir -p dist/unpacked/scripts dist/unpacked/icons dist/unpacked/docs && cp manifest.json README.md dist/unpacked/ && cp scripts/check.mjs scripts/build-catalog.mjs dist/unpacked/scripts/ && cp icons/* dist/unpacked/icons/ && cp docs/ops-features.md dist/unpacked/docs/"
+    "audit": "node scripts/audit-catalog.mjs",
+    "pack": "node scripts/pack.mjs"
   }
 }

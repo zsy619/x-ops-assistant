@@ -227,6 +227,9 @@ export async function importBackup(payload = {}) {
   if (Array.isArray(payload.library)) await chrome.storage.local.set({ [LIBRARY_KEY]: payload.library.slice(0, 200) });
   if (Array.isArray(payload.bookmarks)) await chrome.storage.local.set({ [BOOKMARKS_KEY]: payload.bookmarks.slice(0, 200) });
   if (Array.isArray(payload.drafts)) await chrome.storage.local.set({ [DRAFTS_KEY]: payload.drafts.slice(0, 30) });
+  if (Array.isArray(payload.searches)) await chrome.storage.local.set({ [SEARCHES_KEY]: payload.searches.slice(0, 20) });
+  if (Array.isArray(payload.log)) await chrome.storage.local.set({ [LOG_KEY]: payload.log.slice(0, 80) });
+  if (payload.watch && typeof payload.watch === "object") await chrome.storage.local.set({ [WATCH_KEY]: payload.watch });
   return true;
 }
 

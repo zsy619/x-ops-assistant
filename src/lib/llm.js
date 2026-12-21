@@ -14,9 +14,10 @@ export async function chatCompletion(settings, messages, options = {}) {
       },
       body: JSON.stringify({
         model: settings.model,
-        temperature: Number(options.temperature ?? settings.temperature) || 0.7,
+        temperature: finiteTemperature(options.temperature ?? settings.temperature),
         messages,
         stream: true,
+        stream_options: { include_usage: true },
       }),
       signal,
     });
@@ -33,7 +34,7 @@ export async function chatCompletion(settings, messages, options = {}) {
     throw new Error(`大模型接口返回 ${response.status}：${readErrorDetail(raw, response.statusText)}`);
   }
 
-  const result = await readCompletion(response, settings.model, options.onDelta);
+  const result = await readCompletion(response, settings.model, options.onDelta, options.signal);
   if (!result.text) {
     throw new Error("大模型接口没有返回可用文本。请检查模型名和接口兼容性。");
   }
@@ -146,7 +147,7 @@ export async function testConnection(settings) {
   return result;
 }
 
-async function readCompletion(response, fallbackModel, onDelta) {
+async function readCompletion(response, fallbackModel, onDelta, signal) {
   const contentType = response.headers.get("content-type") || "";
   if (contentType.includes("application/json") && !contentType.includes("event-stream")) {
     return parseJsonCompletion(await response.text(), fallbackModel);
@@ -154,10 +155,11 @@ async function readCompletion(response, fallbackModel, onDelta) {
   if (!response.body) {
     return parseMaybeSse(await response.text(), fallbackModel);
   }
-  return readSseCompletion(response.body, fallbackModel, onDelta);
+  return readSseCompletion(response.body, fallbackModel, onDelta, signal);
 }
 
-async function readSseCompletion(body, fallbackModel, onDelta) {
+async function readSseCompletion(body, fallbackModel, onDelta, signal) {
+  const options = { signal };
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -167,6 +169,14 @@ async function readSseCompletion(body, fallbackModel, onDelta) {
   let usage = null;
 
   while (true) {
+    if (options.signal?.aborted) {
+      try {
+        await reader.cancel();
+      } catch {
+        // reader may already be closed
+      }
+      throw new Error("已停止生成。");
+    }
     const { done, value } = await reader.read();
     if (done) break;
     const chunk = decoder.decode(value, { stream: true });
@@ -292,6 +302,11 @@ function normalizeBaseUrl(baseUrl) {
 
 function joinUrl(baseUrl, path) {
   return `${String(baseUrl).replace(/\/+$/, "")}${path}`;
+}
+
+function finiteTemperature(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : 0.7;
 }
 
 function mergeSignals(userSignal, timeout) {

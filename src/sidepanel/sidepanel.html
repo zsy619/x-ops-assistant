@@ -555,6 +555,7 @@
           <div class="chip-actions">
             <button id="regenImageBtn" class="outlined" type="button">重配图</button>
             <button id="redrawImageBtn" class="outlined" type="button">重绘当前张</button>
+            <button id="skipProofImageBtn" class="outlined" type="button" hidden>改附真图</button>
             <button id="downloadImageBtn" class="outlined" type="button">下载全部</button>
             <button id="copyImageAltBtn" class="outlined" type="button">复制说明</button>
           </div>
@@ -573,6 +574,7 @@
         <button id="copyBtn" class="text-btn" type="button">复制</button>
         <button id="fillReplyBtn" class="outlined act-reply" type="button">填入回复</button>
         <button id="fillPostBtn" class="outlined act-post" type="button">填入发帖</button>
+        <button id="fillNextThreadBtn" class="outlined act-post" type="button" hidden>填下一条</button>
         <button id="saveBtn" class="tonal" type="button">入库</button>
         <button id="undoDraftBtnBar" class="text-btn" type="button">撤销</button>
         <button id="copyFirstReplyBtn" class="outlined" type="button" hidden>复制一楼</button>
@@ -582,6 +584,8 @@
       </div>
       <div id="variantChips" class="chips" hidden></div>
       <pre id="analysisPane" class="analysis-pane" hidden></pre>
+      <button id="analysisToDraftBtn" class="outlined" type="button" hidden>把分析写成草稿</button>
+      <p id="doNotList" class="meta">不做：自动连发、批量互动、伪造截图证据。</p>
       <p id="hint" class="hint" role="status" aria-live="polite">发送和收藏都要确认后才会执行。</p>
     </section>
     <div id="snackbar" class="snackbar" hidden role="status" aria-live="polite"></div>
@@ -669,7 +673,7 @@
           <button id="settingsSaveBtn" type="button">保存</button>
         </div>
         <p id="settingsStatus" class="meta">保存后即可在侧栏生成草稿。</p>
-        <p id="appVersion" class="meta">v0.16.0</p>
+        <p id="appVersion" class="meta">v0.16.2</p>
         <p class="meta">不做：自动连发、批量互动、伪造截图证据。</p>
       </section>
     </div>

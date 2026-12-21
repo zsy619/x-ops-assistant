@@ -1,4 +1,4 @@
-export const PROMPT_VERSION = "0.16.0";
+export const PROMPT_VERSION = "0.16.2";
 
 const LOW_TEMP_ACTIONS = new Set(["check", "risk", "keywords", "facts", "digest", "faq", "dissent", "analyze"]);
 const MID_TEMP_ACTIONS = new Set(["imagePrompt", "imageAlt", "translate"]);
@@ -20,6 +20,12 @@ export function outlineSourceText(text, max = 1800) {
     .filter(Boolean);
   const heads = lines.filter((line) => /^(#+\s|[-*•]\s|\d+[\.、\/])/.test(line) || (line.length >= 4 && line.length <= 42)).slice(0, 28);
   return [`材料提纲（原文 ${value.length} 字，已先压缩）：`, ...heads, "", value.slice(0, 900), "…（后文已截断）"].join("\n");
+}
+
+export function promptSourceText(text, context = {}) {
+  const value = String(text || "").trim();
+  if (["github", "gitlab", "gitee"].includes(context.sourceKind)) return value;
+  return outlineSourceText(value);
 }
 
 export function usageLabel(usage) {

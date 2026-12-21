@@ -3,11 +3,13 @@
   if (isSameLiveSession()) return;
   teardownPreviousSession();
 
-  const CONTENT_REV = "0.16.0";
+  const CONTENT_REV = "0.16.2";
   const MAX_WECHAT = 16000;
-  const MAX_GITHUB = 12000;
+  const MAX_GITHUB = 48000;
   let lastSignature = "";
   let hrefTimer = 0;
+  let hrefObserver = null;
+  let emitTimer = 0;
   let lastHref = location.href;
   let emitGeneration = 0;
 
@@ -29,8 +31,11 @@
     } catch {
       // runtime may already be gone
     }
-    hrefTimer?.disconnect?.();
+    clearInterval(hrefTimer);
+    clearTimeout(emitTimer);
+    hrefObserver?.disconnect();
     window.removeEventListener("popstate", scheduleEmit);
+    window.removeEventListener("hashchange", scheduleEmit);
   };
 
   function isRuntimeAlive() {
@@ -65,32 +70,25 @@
   }
 
   function startTracking() {
-    const notify = () => {
+    window.addEventListener("popstate", scheduleEmit);
+    window.addEventListener("hashchange", scheduleEmit);
+    const observer = new MutationObserver(() => scheduleEmit());
+    observer.observe(document.documentElement, { childList: true, subtree: true });
+    hrefTimer = setInterval(() => {
       if (location.href === lastHref) return;
       lastHref = location.href;
       scheduleEmit();
-    };
-    const wrap = (method) => {
-      const original = history[method];
-      history[method] = function (...args) {
-        const result = original.apply(this, args);
-        notify();
-        return result;
-      };
-    };
-    wrap("pushState");
-    wrap("replaceState");
-    window.addEventListener("popstate", scheduleEmit);
-    const observer = new MutationObserver(() => {
-      if (location.href !== lastHref) notify();
-      else scheduleEmit();
-    });
-    observer.observe(document.documentElement, { childList: true, subtree: true });
-    hrefTimer = observer;
+    }, 800);
+    hrefObserver = observer;
     scheduleEmit();
   }
 
   function scheduleEmit() {
+    clearTimeout(emitTimer);
+    emitTimer = setTimeout(flushEmit, 400);
+  }
+
+  function flushEmit() {
     const generation = ++emitGeneration;
     collectSourceContext()
       .then((context) => {
@@ -126,7 +124,7 @@
       if (!/\/(detail|status)\//.test(location.pathname) && !/\/\d{5,}\/[A-Za-z0-9]+/.test(location.pathname)) {
         return emptyContext("weibo", "请打开一条微博详情后再刷新。");
       }
-      if (loginWall()) return emptyContext("weibo", "当前微博页需要登录后才能读到正文。请先登录，或选中文字后再刷新。");
+      if (loginWall("weibo")) return emptyContext("weibo", "当前微博页需要登录后才能读到正文。请先登录，或选中文字后再刷新。");
       return readWeiboPage();
     }
     if (host.endsWith("okjike.com")) return readArticlePage("jike", "即刻", ["h1"], ["article", ".content", "main"]);
@@ -169,12 +167,12 @@
     }
     if (host === "xiaohongshu.com") {
       if (!/\/explore\/|\/discovery\/item\//.test(location.pathname)) return emptyContext("xiaohongshu", "请打开一条小红书笔记后再刷新。");
-      if (loginWall()) return emptyContext("xiaohongshu", "当前小红书页需要登录后才能读到笔记正文。请先登录，或选中文字后再刷新。");
+      if (loginWall("xiaohongshu")) return emptyContext("xiaohongshu", "当前小红书页需要登录后才能读到笔记正文。请先登录，或选中文字后再刷新。");
       return readGuardedPage("xiaohongshu", "小红书", ["#detail-title", "h1"], ["#detail-desc", ".note-text", ".desc"]);
     }
     if (host === "linkedin.com") {
       if (!/\/feed\/update\/|\/posts\/|\/pulse\//.test(location.pathname)) return emptyContext("linkedin", "请打开一条 LinkedIn 帖子或文章后再刷新。");
-      if (loginWall()) return emptyContext("linkedin", "当前 LinkedIn 页需要登录后才能读到正文。请先登录，或选中文字后再刷新。");
+      if (loginWall("linkedin")) return emptyContext("linkedin", "当前 LinkedIn 页需要登录后才能读到正文。请先登录，或选中文字后再刷新。");
       return readGuardedPage("linkedin", "LinkedIn", ["h1"], [".feed-shared-update-v2", ".update-components-text", "article"]);
     }
     if (host === "reddit.com") {
@@ -842,12 +840,25 @@
   }
 
   function isNoisyRepoFile(path = "") {
-    return /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|composer\.lock|.*\.min\.(js|css)|dist\/|build\/|node_modules\/)/i.test(path);
+    return /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|composer\.lock)$/i.test(path)
+      || /\.min\.(js|css)$/i.test(path)
+      || /^(dist|build|node_modules)\//i.test(path);
   }
 
-  function loginWall() {
-    const text = `${document.title} ${document.body?.innerText || ""}`.slice(0, 1200);
-    return /登录|登入|Sign in|Log in|加入领英|验证身份/.test(text) && !document.querySelector("article, .note-content, [data-testid='tweet']");
+  function loginWall(kind = "") {
+    const body = readableBodyFor(kind);
+    if (body && body.length >= 40) return false;
+    if (kind === "xiaohongshu") return Boolean(document.querySelector(".login-container, .login-modal, [class*='login']")) || /登录后查看|请登录/.test(document.body?.innerText || "");
+    if (kind === "linkedin") return Boolean(document.querySelector(".authwall, .join-form, form.login__form")) || /加入领英|Sign in/.test(document.title);
+    if (kind === "weibo") return Boolean(document.querySelector(".LoginCard, .woo-modal-main, [node-type='loginBtn']")) || /登录微博/.test(document.body?.innerText || "");
+    return Boolean(document.querySelector("form[action*='login'], input[type='password']")) && !body;
+  }
+
+  function readableBodyFor(kind) {
+    if (kind === "xiaohongshu") return firstText(["#detail-desc", ".note-text", ".desc", "article"]);
+    if (kind === "linkedin") return firstText([".feed-shared-update-v2", ".update-components-text", "article"]);
+    if (kind === "weibo") return firstText([".detail_wbtext_4CRf9", ".wbpro-feed-content", "article", ".weibo-text"]);
+    return firstText(["article", "main"]);
   }
 
   function readabilityScore(text) {
@@ -855,6 +866,7 @@
     if (!value) return 0;
     const sentences = value.split(/[。！？.!?]/).filter((item) => item.trim().length > 8).length;
     const density = Math.min(1, value.length / 400);
-    return Math.min(1, density * 0.6 + Math.min(1, sentences / 4) * 0.4);
+    const navPenalty = document.querySelectorAll("nav a, header a").length > 20 && value.length < 200 ? 0.3 : 0;
+    return Math.max(0, Math.min(1, density * 0.6 + Math.min(1, sentences / 4) * 0.4 - navPenalty));
   }
 })();
