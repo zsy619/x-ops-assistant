@@ -221,8 +221,43 @@ export function ensureSourceTweetDraft(text, context = {}) {
     if (trimmed === url || trimmed === `${url}/` || trimmed === url.replace(/^https?:\/\//, "")) continue;
     kept.push(line);
   }
-  draft = kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
-  return draft ? `${draft}\n\n${footer}` : footer;
+  draft = decorateListEmoji(kept.join("\n").replace(/\n{3,}/g, "\n\n").trim(), kind);
+  const markedFooter = /^🔗/.test(footer) ? footer : `🔗 ${footer}`;
+  return draft ? `${draft}\n\n${markedFooter}` : markedFooter;
+}
+
+export function decorateListEmoji(text, sourceKind = "github") {
+  if (!["github", "gitlab", "gitee"].includes(sourceKind)) return String(text || "").trim();
+  let usedHook = false;
+  return String(text || "")
+    .split("\n")
+    .map((line) => {
+      const trimmed = line.trim();
+      if (!trimmed || /^(开源地址|项目地址|Source|Project)[:：]/.test(trimmed)) return line;
+      const bullet = trimmed.match(/^[-•*]\s+(.*)$/);
+      const body = (bullet ? bullet[1] : trimmed).replace(/^\p{Extended_Pictographic}\uFE0F?\s*/u, "");
+      if (/^\p{Extended_Pictographic}/u.test(bullet ? bullet[1] : trimmed)) return line;
+      const emoji = emojiForLine(body) || (bullet || usedHook ? "📌" : "✨");
+      if (!bullet) usedHook = true;
+      return bullet ? `- ${emoji} ${body}` : `${emoji} ${trimmed}`;
+    })
+    .join("\n");
+}
+
+function emojiForLine(text) {
+  const rules = [
+    [/安装|用法|使用|运行|命令|install|usage|run/i, "🛠️"],
+    [/限制|注意|警告|不支持|风险|坑|limit|warning/i, "⚠️"],
+    [/依赖|环境|要求|版本|require|depend/i, "📦"],
+    [/示例|例子|演示|demo|example/i, "✨"],
+    [/参数|配置|选项|设置|config|option/i, "⚙️"],
+    [/步骤|流程|先|然后|step/i, "👉"],
+    [/功能|特性|支持|能力|可以|feature/i, "✅"],
+    [/性能|速度|延迟|benchmark/i, "⚡"],
+    [/语音|声音|音频|模型|克隆|voice|audio|model/i, "🎙️"],
+    [/文件|仓库|代码|文档|readme|github/i, "📂"],
+  ];
+  return rules.find(([pattern]) => pattern.test(text))?.[1] || "";
 }
 
 function draftKeepsSource(draft, sourceUrl) {
@@ -258,7 +293,7 @@ export function localPublishCheck(text, context = {}) {
   if (draft && footerKinds.includes(context.sourceKind)) {
     const last = draft.split("\n").map((line) => line.trim()).filter(Boolean).at(-1) || "";
     const label = repoKinds.includes(context.sourceKind) ? "开源地址" : "项目地址";
-    if (!new RegExp(`^(?:${label}|Source|Project)[:：]\\s*\\S+`).test(last) || (homeUrl && !draftKeepsSource(last, homeUrl))) {
+    if (!/^(?:\p{Extended_Pictographic}\uFE0F?\s*)?(?:开源地址|项目地址|Source|Project)[:：]\s*\S+/u.test(last) || (homeUrl && !draftKeepsSource(last, homeUrl))) {
       issues.push(`${({ github: "GitHub", gitlab: "GitLab", gitee: "Gitee", npm: "npm", pypi: "PyPI", huggingface: "Hugging Face" }[context.sourceKind] || "当前")}草稿最后一行必须写成「${label}：」加来源链接。`);
     }
     if (repoKinds.includes(context.sourceKind) && !/(?:^|\n)\s*[-•*]\s+\S/.test(draft)) {
@@ -294,7 +329,7 @@ export function localPublishCheck(text, context = {}) {
     issues.push("草稿像带货或合作内容，请补利益披露。");
   }
   const sourceFooterOnly = footerKinds.includes(context.sourceKind)
-    && /(?:^|\n)\s*(?:开源地址|项目地址|Source|Project)[:：]\s*\S+\s*$/.test(draft)
+    && /(?:^|\n)\s*(?:\p{Extended_Pictographic}\uFE0F?\s*)?(?:开源地址|项目地址|Source|Project)[:：]\s*\S+\s*$/u.test(draft)
     && entities.urls.length <= 1;
   const keepsRequiredSource = context.sourceKind && context.sourceKind !== "x" && sourceUrl && draftKeepsSource(draft, homeUrl || sourceUrl);
   if (entities.urls.length && draft.length > 40 && !sourceFooterOnly && !keepsRequiredSource) {
