@@ -1,5 +1,5 @@
 import { xWeightedLength } from "./drafts.js";
-import { githubOpenSourceUrl } from "./source.js";
+import { githubOpenSourceUrl, sourceHomeUrl } from "./source.js";
 
 const ABSOLUTE_WORDS = ["一定", "绝对", "必须", "永远", "百分之百", "史上最", "毫无疑问", "all", "never", "always"];
 const CTA_WORDS = ["关注", "转发", "点赞", "评论", "私信", "链接", "订阅"];
@@ -191,11 +191,25 @@ export function draftLengthAdvice(text, postLimit = 280) {
   return { weighted, limit, isThread, lateMentions, advice };
 }
 
+export function sourceFooterLabel(context = {}) {
+  const kind = context.sourceKind || "";
+  if (["github", "gitlab", "gitee"].includes(kind)) return context.language === "en" ? "Source" : "开源地址";
+  if (["npm", "pypi", "huggingface"].includes(kind)) return context.language === "en" ? "Project" : "项目地址";
+  return "";
+}
+
 export function ensureGithubTweetDraft(text, context = {}) {
-  if ((context.sourceKind || "") !== "github") return String(text || "").trim();
-  const url = githubOpenSourceUrl(context.tweetUrl || context.url || "") || String(context.tweetUrl || context.url || "").trim();
+  return ensureSourceTweetDraft(text, context);
+}
+
+export function ensureSourceTweetDraft(text, context = {}) {
+  const kind = context.sourceKind || "";
+  if (!["github", "gitlab", "gitee", "npm", "pypi", "huggingface"].includes(kind)) return String(text || "").trim();
+  const raw = String(context.tweetUrl || context.url || "").trim();
+  const url = sourceHomeUrl(raw, kind) || raw;
   if (!url) return String(text || "").trim();
-  const footer = `开源地址：${url}`;
+  const label = sourceFooterLabel(context) || "开源地址";
+  const footer = `${label}：${url}`;
   let draft = String(text || "")
     .replace(/^```(?:[\w-]+)?\s*/, "")
     .replace(/\s*```$/, "")
@@ -203,7 +217,7 @@ export function ensureGithubTweetDraft(text, context = {}) {
   const kept = [];
   for (const line of draft.split("\n")) {
     const trimmed = line.trim();
-    if (/^开源地址[:：]/.test(trimmed)) continue;
+    if (/^(开源地址|项目地址|Source|Project)[:：]/.test(trimmed)) continue;
     if (trimmed === url || trimmed === `${url}/` || trimmed === url.replace(/^https?:\/\//, "")) continue;
     kept.push(line);
   }
@@ -237,14 +251,18 @@ export function localPublishCheck(text, context = {}) {
     issues.push(context.sourceKind && context.sourceKind !== "x" ? "和原材料高度重复，发出去会像洗稿。" : "和当前帖高度重复，发出去会像复读。");
   }
   const sourceUrl = String(context.tweetUrl || context.url || "").trim();
-  const githubUrl = context.sourceKind === "github" ? githubOpenSourceUrl(sourceUrl) || sourceUrl : "";
-  if (draft && context.sourceKind === "github") {
+  const repoKinds = ["github", "gitlab", "gitee"];
+  const packageKinds = ["npm", "pypi", "huggingface"];
+  const footerKinds = [...repoKinds, ...packageKinds];
+  const homeUrl = footerKinds.includes(context.sourceKind) ? sourceHomeUrl(sourceUrl, context.sourceKind) || sourceUrl : "";
+  if (draft && footerKinds.includes(context.sourceKind)) {
     const last = draft.split("\n").map((line) => line.trim()).filter(Boolean).at(-1) || "";
-    if (!/^开源地址[:：]\s*\S+/.test(last) || (githubUrl && !draftKeepsSource(last, githubUrl))) {
-      issues.push("GitHub 草稿最后一行必须写成「开源地址：」加仓库链接。");
+    const label = repoKinds.includes(context.sourceKind) ? "开源地址" : "项目地址";
+    if (!new RegExp(`^(?:${label}|Source|Project)[:：]\\s*\\S+`).test(last) || (homeUrl && !draftKeepsSource(last, homeUrl))) {
+      issues.push(`${context.sourceKind === "github" ? "GitHub" : "当前"} 草稿最后一行必须写成「${label}：」加来源链接。`);
     }
-    if (!/(?:^|\n)\s*[-•*]\s+\S/.test(draft)) {
-      issues.push("GitHub 草稿中间最好用清单体列出提取到的要点。");
+    if (repoKinds.includes(context.sourceKind) && !/(?:^|\n)\s*[-•*]\s+\S/.test(draft)) {
+      issues.push("仓库草稿中间最好用清单体列出提取到的要点。");
     }
   } else if (draft && context.sourceKind && context.sourceKind !== "x" && sourceUrl && !draftKeepsSource(draft, sourceUrl)) {
     issues.push("外部材料改写后应保留来源链接，方便读者核对。");
@@ -271,19 +289,21 @@ export function localPublishCheck(text, context = {}) {
   if (/优惠|折扣|购买|下单|联盟|推广码/.test(draft) && !/广告|合作|推广|利益|赞助/.test(draft)) {
     issues.push("草稿像带货或合作内容，请补利益披露。");
   }
-  const githubFooterOnly = context.sourceKind === "github"
-    && /(?:^|\n)\s*开源地址[:：]\s*\S+\s*$/.test(draft)
+  const sourceFooterOnly = footerKinds.includes(context.sourceKind)
+    && /(?:^|\n)\s*(?:开源地址|项目地址|Source|Project)[:：]\s*\S+\s*$/.test(draft)
     && entities.urls.length <= 1;
-  if (entities.urls.length && draft.length > 40 && !githubFooterOnly) {
+  const keepsRequiredSource = context.sourceKind && context.sourceKind !== "x" && sourceUrl && draftKeepsSource(draft, homeUrl || sourceUrl);
+  if (entities.urls.length && draft.length > 40 && !sourceFooterOnly && !keepsRequiredSource) {
     issues.push("正文外链可能打断阅读。可用「拆到一楼」生成主帖和一楼草稿。");
   }
   if (draft) {
-    issues.push(...firstLineCheck(draft).notes);
+    const listDraft = /(?:^|\n)\s*[-•*]\s+\S/.test(draft);
+    if (!listDraft) issues.push(...firstLineCheck(draft).notes);
     if (foldPreview(draft).mobileFold) {
       issues.push("手机折叠线大约在第 5 行。请确认工具、问题和判断出现在折叠前。");
     }
   }
-  if (draft.length > 40) {
+  if (draft.length > 80) {
     issues.push(...reusableStructureNotes(draft).filter((item) => !item.includes("已有可复用结构")));
   }
   if (context.mediaCount && !(context.mediaAlt || []).some(Boolean)) {
@@ -307,8 +327,8 @@ export function localPublishCheck(text, context = {}) {
     }
   }
   issues.push(...length.advice);
-  if (!CTA_WORDS.some((word) => draft.includes(word)) && !/开源地址[:：]/.test(draft) && draft.length > 40) {
-    issues.push("没有明确下一步，读者可能不知道看完做什么。");
+  if (draft.length > 120 && !/(开源地址|项目地址|来源|下一步|可以先|建议先)[:：]?/.test(draft) && !CTA_WORDS.some((word) => draft.includes(word))) {
+    issues.push("长草稿可以补一个可核对的下一步，例如来源或先看哪一段。");
   }
   if (context.sensitive) issues.push("当前帖有敏感媒体标记，评论或引用前先确认是否适合公开讨论。");
   if (context.misleading) issues.push("当前帖有误导或操纵媒体提示，先核对来源。");
@@ -318,6 +338,9 @@ export function localPublishCheck(text, context = {}) {
   if (/\d{2,}/.test(draft) || /https?:\/\//.test(draft)) {
     issues.push("草稿含数字或链接，发出前请再核对来源。");
   }
+  if (context.needsRealProof) {
+    issues.push("这条主张适合配真实截图或数据图。生图不能冒充证据。");
+  }
   issues.push(...moneyScan(draft).filter((item) => !item.includes("展示数不是收入")));
   if (Number(context.postLimit) === 25000 && length.weighted > 280) {
     issues.push(...premiumNotes(context.postLimit).slice(1, 3));
@@ -325,9 +348,18 @@ export function localPublishCheck(text, context = {}) {
   return {
     ok: issues.length === 0,
     issues,
+    fixes: issues.map((issue) => publishFixFor(issue)).filter(Boolean),
     entities,
     length,
   };
+}
+
+export function publishFixFor(issue = "") {
+  if (/开源地址|项目地址|来源链接/.test(issue)) return { issue, action: "append-source" };
+  if (/清单体/.test(issue)) return { issue, action: "need-list" };
+  if (/外链可能打断/.test(issue)) return { issue, action: "split-link" };
+  if (/真实截图/.test(issue)) return { issue, action: "need-real-image" };
+  return null;
 }
 
 export function overlapRatio(a, b) {
@@ -547,7 +579,7 @@ export function buildUtmUrl(url, { source = "x", medium = "social", campaign = "
 
 export function observeBaseline(watchMap = {}, current = null) {
   const rows = Object.values(watchMap || {}).filter((item) => item && item.metrics);
-  if (rows.length < 2) return ["现场记录还不够，先对几条帖记下现场，再看基线。"];
+  if (rows.length < 5) return ["现场记录还不够，至少记下 5 条帖后再看基线。"];
   const snaps = rows.map((item) => engagementSnapshot(item.metrics || {}));
   const rates = snaps.map((item) => item.rate).filter((rate) => rate > 0);
   const views = snaps.map((item) => item.views).filter((value) => value > 0);
@@ -718,7 +750,7 @@ export function foldPreview(text) {
   const notes = [];
   if (!source) notes.push("草稿是空的，还不能预演折叠线。");
   else {
-    notes.push(`手机约 ${mobileLines.filter(Boolean).length} 行，桌面约 ${desktopLines.filter(Boolean).length} 行。这是按字宽估算，不是 X 的精确排版。`);
+    notes.push(`手机约 ${mobileLines.filter(Boolean).length} 行，桌面约 ${desktopLines.filter(Boolean).length} 行。这是按字宽估算，中英文混排可能有 1 行误差，不是 X 的精确排版。`);
     if (mobileLines.filter(Boolean).length > 5) notes.push("手机时间线大约在第 5 行出现「显示更多」。");
     else if (weighted > 280) notes.push("手机端超过免费 280 加权后，通常也会出现「显示更多」。");
     if (desktopLines.filter(Boolean).length > 8) notes.push("桌面时间线大约在第 8 行出现「显示更多」。");
@@ -810,6 +842,7 @@ export function angleGapNotes(posts = [], draft = "") {
   const draftTokens = new Set(angleTokens(firstContentLine(draft) || draft));
   const overlap = saturated.filter(([token]) => draftTokens.has(token));
   const lines = [`已对照 ${rows.length} 条同类帖。这是当前结果里的本地对照，不是全网结论。`];
+  if (rows.length < 3) lines.push("样本量偏少，切口结论只能当参考。");
   if (saturated.length) lines.push(`反复出现的切口：${saturated.map(([token, count]) => `${token}（${count}）`).join("、")}`);
   else lines.push("当前结果里还没有明显重复的开头切口。");
   if (overlap.length) lines.push(`草稿首行和已有切口重叠：${overlap.map(([token]) => token).join("、")}。可换一个还没人写的对象、步骤或对照。`);

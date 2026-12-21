@@ -3,7 +3,7 @@
   if (isSameLiveSession()) return;
   teardownPreviousSession();
 
-  const CONTENT_REV = "0.15.1";
+  const CONTENT_REV = "0.16.0";
   const CONTENT_MESSAGE_TYPES = new Set([
     "PING",
     "GET_PAGE_CONTEXT",
@@ -186,10 +186,21 @@ function collectContext() {
 async function collectContextWhenReady() {
   for (let i = 0; i < 12; i += 1) {
     const context = collectContext();
-    if (context.tweetText || !["status", "article"].includes(context.pageKind)) return context;
+    if (context.tweetText || !["status", "article"].includes(context.pageKind)) {
+      if (["status", "article"].includes(context.pageKind) && context.replies.length < 3) {
+        window.scrollBy(0, 480);
+        await sleep(280);
+        return collectContext();
+      }
+      return context;
+    }
     await sleep(250);
   }
-  return collectContext();
+  const fallback = collectContext();
+  if (!fallback.tweetText && ["status", "article"].includes(fallback.pageKind)) {
+    fallback.readError = "没有读到帖子正文。X 页面结构可能已变化，请刷新后再试，或先选中文字。";
+  }
+  return fallback;
 }
 
 function collectSearchResults() {
@@ -205,7 +216,10 @@ function collectSearchResults() {
 function listTweets() {
   const tagged = [...document.querySelectorAll('article[data-testid="tweet"]')];
   if (tagged.length) return tagged;
-  return [...document.querySelectorAll("article")].filter((node) => !node.parentElement?.closest("article"));
+  const fallback = [...document.querySelectorAll("article, [data-testid='cellInnerDiv'] article")].filter(
+    (node) => !node.parentElement?.closest("article")
+  );
+  return fallback;
 }
 
 function findPrimaryTweet(articles = listTweets()) {
@@ -222,7 +236,7 @@ function findPrimaryTweet(articles = listTweets()) {
   const focused = articles.find((node) => node.matches(":hover"));
   if (focused) return focused;
   if (["search", "notifications", "bookmarks", "lists", "profile", "communities", "home", "media"].includes(pageKind)) {
-    return articles[0];
+    return pinnedArticle && articles.includes(pinnedArticle) ? pinnedArticle : null;
   }
   return null;
 }
@@ -300,7 +314,7 @@ function fallbackTweetText(article) {
   const start = handleIndex >= 0 ? handleIndex + 1 : 0;
   const body = [];
   for (const line of lines.slice(start)) {
-    if (/^(Show translation|翻译帖子|显示翻译|Show more|显示更多)$/i.test(line)) continue;
+    if (/^(Show translation|翻译帖子|显示翻译|Show more|显示更多|Translate post)$/i.test(line)) continue;
     if (/^\d{1,2}:\d{2}/.test(line) || (/(Views|查看)/i.test(line) && /\d/.test(line))) break;
     if (/^(Reply|Repost|Like|Bookmark|Share|回复|转发|喜欢|收藏|分享)$/i.test(line)) break;
     body.push(line);
@@ -664,11 +678,12 @@ function fillBox(box, text) {
   box.dispatchEvent(new InputEvent("input", { bubbles: true }));
 }
 
-async function fillComposer(text, mode = "post", images = []) {
+async function fillComposer(text, mode = "post", images = [], alt = "") {
   const box = mode === "reply" ? await openReplyComposer() : await openPostComposer();
   if (!box) {
     return {
       filled: false,
+      step: mode === "reply" ? "open-reply" : "open-composer",
       reason:
         mode === "reply"
           ? "当前页没有找到回复入口。请先打开一条帖子详情。"
@@ -677,13 +692,33 @@ async function fillComposer(text, mode = "post", images = []) {
   }
   fillBox(box, text);
   const media = mode === "reply" ? { attached: 0 } : await attachComposerImages(box, await resolvePublishImages(images));
+  const altResult = mode === "reply" ? { wrote: false } : await writeComposerAlt(box, alt);
   return {
     filled: true,
     mode,
+    step: media.attached || !images.length ? "filled" : "images",
     target: mode === "reply" ? "reply" : "post-dialog",
     attached: media.attached || 0,
+    altWrote: Boolean(altResult.wrote),
     mediaReason: media.reason || "",
   };
+}
+
+async function writeComposerAlt(box, alt) {
+  const text = String(alt || "").trim();
+  if (!text) return { wrote: false };
+  const root = composerRoot(box);
+  const trigger =
+    root.querySelector('[aria-label*="Add description"], [aria-label*="添加描述"], [aria-label*="替代文本"], [data-testid="altTextButton"]');
+  if (!(trigger instanceof HTMLElement)) return { wrote: false };
+  trigger.click();
+  await sleep(200);
+  const field = document.querySelector('textarea[placeholder*="description"], textarea[placeholder*="描述"], [data-testid="altTextInput"]');
+  if (!(field instanceof HTMLElement)) return { wrote: false };
+  fillBox(field, text);
+  const save = [...document.querySelectorAll("button")].find((button) => /^(Save|保存|Done|完成)$/.test((button.innerText || "").trim()));
+  if (save instanceof HTMLElement) save.click();
+  return { wrote: true };
 }
 
 function composerRoot(box) {
@@ -922,8 +957,8 @@ function findSubmitButton(mode, box) {
   );
 }
 
-async function submitComposer(text, mode = "post", images = []) {
-  const filled = await fillComposer(text, mode, images);
+async function submitComposer(text, mode = "post", images = [], alt = "") {
+  const filled = await fillComposer(text, mode, images, alt);
   if (!filled.filled) return filled;
   if (mode !== "reply" && images.length && !filled.attached) {
     return {
@@ -967,7 +1002,22 @@ function clickTweetAction(testid, alreadyTestid, doneLabel) {
   const button = findActionButton(root, testid, action);
   if (!button) return { done: false, reason: `当前帖没有找到${doneLabel}按钮。` };
   button.click();
-  return { done: true, already: false };
+  return { done: true, already: false, pendingVerify: alreadyTestid || testid };
+}
+
+async function verifyTweetAction(alreadyTestid) {
+  await sleep(350);
+  const root = actionRoot();
+  if (!alreadyTestid) return true;
+  return Boolean(root?.querySelector(`[data-testid="${alreadyTestid}"]`));
+}
+
+async function confirmTweetAction(testid, alreadyTestid, doneLabel) {
+  const result = clickTweetAction(testid, alreadyTestid, doneLabel);
+  if (!result.done || result.already) return result;
+  const verified = await verifyTweetAction(alreadyTestid);
+  if (!verified) return { done: false, reason: `${doneLabel}已点击，但页面状态没有变成已${doneLabel.replace("取消", "")}。请在 X 上确认。` };
+  return result;
 }
 
 function canActOnTweet() {
@@ -1110,24 +1160,34 @@ async function handleMessage(message) {
       return collectSearchResults();
     case "FILL_COMPOSER":
       return withComposerLock(() =>
-        fillComposer(String(message.payload?.text || ""), message.payload?.mode || "post", message.payload?.images || [])
+        fillComposer(
+          String(message.payload?.text || ""),
+          message.payload?.mode || "post",
+          message.payload?.images || [],
+          message.payload?.alt || ""
+        )
       );
     case "SUBMIT_COMPOSER":
       return withComposerLock(() =>
-        submitComposer(String(message.payload?.text || ""), message.payload?.mode || "post", message.payload?.images || [])
+        submitComposer(
+          String(message.payload?.text || ""),
+          message.payload?.mode || "post",
+          message.payload?.images || [],
+          message.payload?.alt || ""
+        )
       );
     case "BOOKMARK_TWEET":
       return bookmarkCurrent();
     case "UNBOOKMARK_TWEET":
       return unbookmarkCurrent();
     case "LIKE_TWEET":
-      return clickTweetAction("like", "unlike", "喜欢");
+      return confirmTweetAction("like", "unlike", "喜欢");
     case "UNLIKE_TWEET":
-      return clickTweetAction("unlike", "", "取消喜欢");
+      return confirmTweetAction("unlike", "like", "取消喜欢");
     case "REPOST_TWEET":
-      return clickTweetAction("retweet", "unretweet", "转发");
+      return confirmTweetAction("retweet", "unretweet", "转发");
     case "UNREPOST_TWEET":
-      return clickTweetAction("unretweet", "", "取消转发");
+      return confirmTweetAction("unretweet", "retweet", "取消转发");
     case "REPLY_TO_TWEET":
       return replyToTweet(String(message.payload?.url || ""));
     case "OPEN_QUOTE":

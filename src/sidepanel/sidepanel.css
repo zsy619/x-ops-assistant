@@ -573,6 +573,29 @@ body[data-view="ops"] .prefs-bar {
   overflow: hidden;
 }
 
+.library article.expanded > p:not(.who),
+#draftHistory article.expanded > p:not(.who) {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+}
+
+.analysis-pane {
+  margin: 8px 0 0;
+  padding: 12px;
+  white-space: pre-wrap;
+  border-radius: 12px;
+  background: var(--md-sys-color-surface-container-low);
+  font: inherit;
+}
+
+.phone-crop {
+  max-width: 280px;
+  margin: 0 auto;
+  overflow: hidden;
+  border-radius: 16px;
+}
+
 .list .who,
 .library .who {
   margin: 0 0 4px;

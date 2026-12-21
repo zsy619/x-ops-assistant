@@ -7,6 +7,7 @@ const els = {
   apiKey: document.getElementById("apiKey"),
   model: document.getElementById("model"),
   temperature: document.getElementById("temperature"),
+  imageModel: document.getElementById("imageModel"),
   postLimit: document.getElementById("postLimit"),
   saveBtn: document.getElementById("saveBtn"),
   testBtn: document.getElementById("testBtn"),
@@ -48,6 +49,7 @@ function applySettings(settings) {
   els.apiKey.value = settings.apiKey || "";
   els.model.value = settings.model || "";
   els.temperature.value = settings.temperature ?? 0.7;
+  if (els.imageModel) els.imageModel.value = settings.imageModel || "";
   if (els.postLimit) els.postLimit.value = String(settings.postLimit || 280);
 }
 
@@ -56,6 +58,7 @@ function applyPreset() {
   if (!preset) return;
   els.baseUrl.value = preset.baseUrl;
   els.model.value = preset.model;
+  if (els.imageModel) els.imageModel.value = preset.imageModel || "";
 }
 
 function readForm() {
@@ -65,6 +68,7 @@ function readForm() {
     apiKey: els.apiKey.value.trim(),
     model: els.model.value.trim(),
     temperature: Number(els.temperature.value) || 0.7,
+    imageModel: els.imageModel?.value.trim() || "",
     postLimit: Number(els.postLimit?.value) === 25000 ? 25000 : 280,
   };
 }
@@ -99,7 +103,7 @@ async function authorize(baseUrl) {
   const has = await chrome.permissions.contains({ origins: [origin] });
   if (has) return;
   const granted = await chrome.permissions.request({ origins: [origin] });
-  if (!granted) throw new Error(`需要授权访问模型接口：${origin}`);
+  if (!granted) throw new Error(`接口地址已填写，但还没有授权访问：${origin}。请在弹出的权限框里允许，或检查地址是否写错。`);
 }
 
 async function send(type, payload) {

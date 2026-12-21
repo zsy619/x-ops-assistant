@@ -133,9 +133,20 @@ export function parseGithubUrl(url = "") {
 }
 
 export function githubOpenSourceUrl(url = "") {
-  const info = parseGithubUrl(url);
+  return repoHomeUrl(url, "github.com", "https://github.com");
+}
+
+export function repoHomeUrl(url = "", host = "", origin = "") {
+  const info = parseRepoUrl(url, host);
   if (!info?.owner || !info?.repo) return "";
-  return `https://github.com/${info.owner}/${info.repo}`;
+  return `${origin}/${info.owner}/${info.repo}`;
+}
+
+export function sourceHomeUrl(url = "", kind = "") {
+  if (kind === "github") return githubOpenSourceUrl(url) || url;
+  if (kind === "gitlab") return repoHomeUrl(url, "gitlab.com", "https://gitlab.com") || url;
+  if (kind === "gitee") return repoHomeUrl(url, "gitee.com", "https://gitee.com") || url;
+  return String(url || "").trim();
 }
 
 export function parseRepoUrl(url = "", expectedHost = "") {

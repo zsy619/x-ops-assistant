@@ -1,5 +1,6 @@
 import { PROVIDER_PRESETS } from "../lib/defaults.js";
 import { chatCompletion, generateImage } from "../lib/llm.js";
+import { temperatureForAction, usageLabel } from "../lib/generation.js";
 import {
   classifyImageIntent,
   composeXImagePrompt,
@@ -34,6 +35,7 @@ import {
   highBookmarkSignals,
   hookLibrary,
   invalidBookmarkUrls,
+  ensureSourceTweetDraft,
   localPublishCheck,
   mediaAdvice,
   moneyScan,
@@ -89,7 +91,6 @@ const PAGE_GATED_BUTTON_IDS = [
   "recreateBtn",
   "bookmarkBtn",
   "genReplyBtn",
-  "mentionScanBtn",
   "keywordBtn",
   "copyLinkBtn",
   "openAuthorBtn",
@@ -180,6 +181,21 @@ const els = {
   saveSourceBtn: document.getElementById("saveSourceBtn"),
   analyzeBtn: document.getElementById("analyzeBtn"),
   recreateBtn: document.getElementById("recreateBtn"),
+  pipelineBtn: document.getElementById("pipelineBtn"),
+  cancelGenerateBtn: document.getElementById("cancelGenerateBtn"),
+  busyLockMeta: document.getElementById("busyLockMeta"),
+  variantChips: document.getElementById("variantChips"),
+  analysisPane: document.getElementById("analysisPane"),
+  voicePreset: document.getElementById("voicePreset"),
+  settingsImageModel: document.getElementById("settingsImageModel"),
+  redrawImageBtn: document.getElementById("redrawImageBtn"),
+  libraryStatusFilter: document.getElementById("libraryStatusFilter"),
+  exportBackupBtn: document.getElementById("exportBackupBtn"),
+  importBackupBtn: document.getElementById("importBackupBtn"),
+  importBackupFile: document.getElementById("importBackupFile"),
+  weeklyRecapBtn: document.getElementById("weeklyRecapBtn"),
+  bookmarkSearchBtn: document.getElementById("bookmarkSearchBtn"),
+  imageSearchBtn: document.getElementById("imageSearchBtn"),
   actionGrid: document.getElementById("actionGrid"),
   instruction: document.getElementById("instruction"),
   language: document.getElementById("language"),
@@ -392,6 +408,10 @@ let lastPostAt = "";
 let userComposerHeight = 0;
 let draftImageState = null;
 let imagePreviewIndex = 0;
+let generationAbort = null;
+let lastImagePlan = null;
+let lastImagePrompts = [];
+let lockedImageIndexes = new Set();
 const previewMode = !globalThis.chrome?.runtime?.sendMessage;
 const CHECKLIST_ITEMS = [
   ["read", "读完当前材料和评论"],
@@ -543,8 +563,25 @@ function bindEvents() {
   bindChrome();
   bindWorkspace();
   els.regenImageBtn?.addEventListener("click", () => runSafe(() => generateDraftImage(els.output.value)));
+  els.redrawImageBtn?.addEventListener("click", () => runSafe(() => generateDraftImage(els.output.value, { redrawIndex: imagePreviewIndex })));
+  els.cancelGenerateBtn?.addEventListener("click", cancelGeneration);
+  els.pipelineBtn?.addEventListener("click", () => runSafe(() => generate("variants")));
   els.downloadImageBtn?.addEventListener("click", downloadDraftImage);
   els.copyImageAltBtn?.addEventListener("click", () => runSafe(copyDraftImageAlt));
+  els.voicePreset?.addEventListener("change", applyVoicePreset);
+  els.libraryStatusFilter?.addEventListener("change", () => runSafe(renderLibrary));
+  els.exportBackupBtn?.addEventListener("click", () => runSafe(exportFullBackup));
+  els.importBackupBtn?.addEventListener("click", () => els.importBackupFile?.click());
+  els.importBackupFile?.addEventListener("change", () => runSafe(importFullBackup));
+  els.weeklyRecapBtn?.addEventListener("click", () => runSafe(showWeeklyRecap));
+  els.bookmarkSearchBtn?.addEventListener("click", () => {
+    if (els.minFavesInput) els.minFavesInput.value = els.minFavesInput.value || "50";
+    runSafe(searchSimilar);
+  });
+  els.imageSearchBtn?.addEventListener("click", () => {
+    if (els.mediaFilterSearch) els.mediaFilterSearch.value = "images";
+    runSafe(searchSimilar);
+  });
   els.instruction.addEventListener("change", () => runSafe(persistWritingPrefs));
   els.language.addEventListener("change", () => runSafe(persistWritingPrefs));
   els.tone.addEventListener("change", () => runSafe(persistWritingPrefs));
@@ -735,6 +772,10 @@ function bindWorkspace() {
       event.preventDefault();
       runSafe(searchSimilar);
     }
+    if (event.key.toLowerCase() === "g") {
+      event.preventDefault();
+      runSafe(() => generate("recreate"));
+    }
     if (event.key.toLowerCase() === "r") {
       event.preventDefault();
       if (isContentLocked()) return;
@@ -908,7 +949,7 @@ function applyTheme(mode) {
 }
 
 function showVersion() {
-  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.15.1";
+  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.16.0";
   if (els.appVersion) els.appVersion.textContent = `v${version}`;
 }
 
@@ -1029,6 +1070,7 @@ function applySettingsForm(settings) {
   els.settingsModel.value = settings.model || "";
   els.settingsTemperature.value = settings.temperature ?? 0.7;
   if (els.settingsPostLimit) els.settingsPostLimit.value = String(settings.postLimit || 280);
+  if (els.settingsImageModel) els.settingsImageModel.value = settings.imageModel || "";
 }
 
 function applySettingsPreset() {
@@ -1036,6 +1078,7 @@ function applySettingsPreset() {
   if (!preset) return;
   els.settingsBaseUrl.value = preset.baseUrl;
   els.settingsModel.value = preset.model;
+  if (els.settingsImageModel) els.settingsImageModel.value = preset.imageModel || "";
 }
 
 function readSettingsForm() {
@@ -1045,6 +1088,7 @@ function readSettingsForm() {
     apiKey: els.settingsApiKey.value.trim(),
     model: els.settingsModel.value.trim(),
     temperature: Number(els.settingsTemperature.value) || 0.7,
+    imageModel: els.settingsImageModel?.value.trim() || "",
     postLimit: Number(els.settingsPostLimit?.value) === 25000 ? 25000 : 280,
   };
 }
@@ -1089,7 +1133,7 @@ async function authorizeSettings(baseUrl) {
   const has = await chrome.permissions.contains({ origins: [origin] });
   if (has) return;
   const granted = await chrome.permissions.request({ origins: [origin] });
-  if (!granted) throw new Error(`需要授权访问模型接口：${origin}`);
+  if (!granted) throw new Error(`接口地址已填写，但还没有授权访问：${origin}。请允许权限，或检查地址是否写错。`);
 }
 
 function setSettingsStatus(text, isError = false) {
@@ -1308,7 +1352,7 @@ function isXSource(context = currentContext) {
 }
 
 function holdSourceWhileOpeningX() {
-  if (currentContext?.sourceKind && currentContext.sourceKind !== "x") preserveSourceUntil = Date.now() + 12000;
+  if (currentContext?.sourceKind && currentContext.sourceKind !== "x") preserveSourceUntil = Date.now() + 30000;
 }
 
 function shouldPreserveSource() {
@@ -1361,6 +1405,8 @@ function renderContext(context) {
   els.bookmarkBtn.hidden = !isXSource(context);
   if (els.saveSourceBtn) els.saveSourceBtn.hidden = false;
   if (els.recreateBtn) els.recreateBtn.textContent = isXSource(context) ? "二创" : "改写成 X";
+  const repliesTab = document.querySelector('#tabBar button[data-tab="replies"]');
+  if (repliesTab) repliesTab.disabled = !isXSource(context);
   if (els.likeBtn) els.likeBtn.textContent = context.liked ? "已喜欢" : "喜欢";
   if (els.repostBtn) els.repostBtn.textContent = context.reposted ? "已转发" : "转发";
   const snap = engagementSnapshot(context.metrics || {});
@@ -1622,10 +1668,18 @@ async function generate(action) {
       return;
     }
     const generationContext = buildGenerationContext(action);
+    generationAbort = new AbortController();
     const result = await generateWithModel({
       action,
       context: generationContext,
       instruction: lockedGenerationContext?.instruction || els.instruction.value.trim(),
+      signal: generationAbort.signal,
+      onDelta: ["analyze", "risk", "check", "digest", "faq", "dissent", "facts", "keywords", "reply"].includes(action)
+        ? null
+        : (text) => {
+            els.output.value = text;
+            updateCharCount();
+          },
     });
     const draftText = formatPublishDraft(action, result.text, generationContext);
     if (action === "keywords") {
@@ -1640,10 +1694,19 @@ async function generate(action) {
       if (document.body.dataset.view !== "similar") switchTab("similar");
     } else if (action === "reply") {
       renderReplyDrafts(result.text);
+    } else if (["analyze", "risk", "check", "digest", "faq", "dissent", "facts"].includes(action)) {
+      if (els.analysisPane) {
+        els.analysisPane.hidden = false;
+        els.analysisPane.textContent = draftText;
+      }
+      switchTab("ops");
+    } else if (action === "variants" || action === "hook" || action === "headlines") {
+      renderVariantChips(draftText);
+      els.output.value = firstVariant(draftText) || draftText;
+      updateCharCount();
     } else {
       els.output.value = draftText;
       updateCharCount();
-      if (["analyze", "digest", "faq", "dissent", "facts", "risk", "check"].includes(action)) switchTab("ops");
       if (action === "recreate") {
         if (selectedImageCount() === 0) {
           renderDraftImages(null);
@@ -1658,10 +1721,14 @@ async function generate(action) {
     }
     await rememberDraftHistory(action, els.output.value || draftText);
     await logOp(ACTION_LABELS[action] || action, activeGenerationContext()?.tweetUrl || "");
-    els.modelMeta.textContent = result.model || "";
+    els.modelMeta.textContent = [result.model || "", usageLabel(result.usage)].filter(Boolean).join(" · ");
     if (!(action === "recreate" && els.hint.dataset.locked === "1" && /配图失败/.test(els.hint.textContent || ""))) {
-      const sourceCheck = !isXSource() && ["post", "rewrite", "recreate", "thread", "shorten"].includes(action)
-        ? localPublishCheck(draftText, { ...(activeGenerationContext() || {}), postLimit })
+      const sourceCheck = ["post", "rewrite", "recreate", "thread", "shorten"].includes(action)
+        ? localPublishCheck(draftText, {
+            ...(activeGenerationContext() || {}),
+            postLimit,
+            needsRealProof: classifyImageIntent(draftText, activeGenerationContext() || {}).intent === "proof",
+          })
         : null;
       const sourceNote = sourceCheck?.issues.find((item) => item.includes("来源链接") || item.includes("开源地址") || item.includes("清单体"));
       setHint(
@@ -1691,8 +1758,14 @@ async function generate(action) {
     if (action === "keywords") renderKeywords(aiKeywords);
     setHint(error.message || String(error), true);
   } finally {
+    generationAbort = null;
     endGenerationLock();
   }
+}
+
+function cancelGeneration() {
+  generationAbort?.abort();
+  setHint("已停止生成。");
 }
 
 function applyPreviewGenerate(action) {
@@ -1810,7 +1883,7 @@ function setGenerationBusyLabel(label) {
 function applyBusyChrome(label) {
   const active = busyDepth > 0;
   busy = active;
-  const keep = new Set(["openOptions", "closeSettings", "llmStatus", "confirmCancel", "confirmOk"]);
+  const keep = new Set(["openOptions", "closeSettings", "llmStatus", "confirmCancel", "confirmOk", "cancelGenerateBtn"]);
   document.querySelectorAll("button").forEach((button) => {
     if (keep.has(button.id) || button.dataset.tab || button.dataset.themeChoice) return;
     button.disabled = active;
@@ -1820,6 +1893,10 @@ function applyBusyChrome(label) {
   document.body.dataset.busy = active ? "1" : "0";
   if (els.busyOverlay) els.busyOverlay.hidden = !active;
   if (active && label) setGenerationBusyLabel(label);
+  if (els.busyLockMeta) {
+    const title = lockedGenerationContext?.pageTitle || currentContext?.pageTitle || currentContext?.author || "当前材料";
+    els.busyLockMeta.textContent = active ? `已锁定：${title}。切换浏览器标签也不会改动这里。` : "当前内容已锁定。切换浏览器标签也不会改动这里。";
+  }
 }
 
 function beginGenerationLock(label) {
@@ -1848,8 +1925,8 @@ function activeGenerationContext() {
 }
 
 function formatPublishDraft(action, text, context = {}) {
-  if (context?.sourceKind === "github" && ["post", "rewrite", "recreate", "thread", "shorten", "translate", "brand"].includes(action)) {
-    return ensureGithubTweetDraft(text, context);
+  if (["github", "gitlab", "gitee", "npm", "pypi", "huggingface"].includes(context?.sourceKind) && ["post", "rewrite", "recreate", "thread", "shorten", "translate", "brand", "variants"].includes(action)) {
+    return ensureSourceTweetDraft(text, { ...context, language: els.language?.value || "zh" });
   }
   return String(text || "");
 }
@@ -2015,6 +2092,8 @@ async function fillComposer(mode) {
   if (!(await ensurePageContent())) return;
   const text = els.output.value.trim();
   if (!text) return setHint("还没有可填入的草稿。", true);
+  const threadParts = mode === "post" ? splitThread(text) : [];
+  const fillText = threadParts.length >= 2 ? threadParts[0] : text;
   const images = mode === "reply" ? [] : await draftImagesForPublish();
   const ok = await confirmAction(
     mode === "reply" ? "确认写入回复框？" : "确认写入发帖弹窗？",
@@ -2038,16 +2117,17 @@ async function fillComposer(mode) {
     await focusTab(tab.id);
     let response = await sendComposerPayload(tab.id, {
       type: "FILL_COMPOSER",
-      payload: { text, mode, images },
+      payload: { text: fillText, mode, images, alt: draftImageState?.alt || "" },
     });
     if (response?.ok && !response.result?.filled) {
       await new Promise((resolve) => setTimeout(resolve, 1200));
       response = await sendComposerPayload(tab.id, {
         type: "FILL_COMPOSER",
-        payload: { text, mode, images },
+        payload: { text: fillText, mode, images, alt: draftImageState?.alt || "" },
       });
     }
     if (!response?.ok) throw new Error(response?.error || "填入失败");
+    const step = response.result?.step ? `步骤：${response.result.step}。` : "";
     setHint(
       response.result?.filled
         ? mode === "reply"
@@ -2055,9 +2135,9 @@ async function fillComposer(mode) {
           : response.result?.attached
             ? `已写入发帖弹窗，并插入 ${response.result.attached} 张配图。请你再确认是否发送。`
             : images.length
-              ? response.result?.mediaReason || "文字已写入发帖弹窗，但配图没有插入。"
-              : "已写入发帖弹窗，请你再确认是否发送。"
-        : response.result?.reason
+              ? `${step}${response.result?.mediaReason || "文字已写入发帖弹窗，但配图没有插入。"}`
+              : `${step}已写入发帖弹窗，请你再确认是否发送。`
+        : `${step}${response.result?.reason || "填入失败"}`
     );
   } catch (error) {
     setHint(error.message || "当前页无法填入，请手动粘贴。", true);
@@ -2086,13 +2166,14 @@ async function sendDraft(mode) {
     await focusTab(tab.id);
     const response = await sendComposerPayload(tab.id, {
       type: "SUBMIT_COMPOSER",
-      payload: { text, mode, images },
+      payload: { text, mode, images, alt: draftImageState?.alt || "" },
     });
     if (!response?.ok) throw new Error(response?.error || "发送失败");
     if (response.result?.submitted) {
       if (mode === "post") {
         lastPostAt = new Date().toISOString();
         await send("SAVE_LAST_POST_AT", { value: lastPostAt });
+        await rememberDraftHistory("published", `${text}\n${currentContext?.tweetUrl || ""}`);
       }
       setHint(`已提交${label}。请在 X 页面确认是否发出。`);
     } else {
@@ -2142,7 +2223,11 @@ async function saveOutput() {
 
 async function renderLibrary() {
   const items = previewMode ? [] : await send("GET_LIBRARY");
-  const visible = items.filter((item) => `${item.text || ""} ${item.tag || ""} ${item.url || ""}`.toLowerCase().includes(libraryFilterText.trim().toLowerCase()));
+  const statusFilter = els.libraryStatusFilter?.value || "";
+  const visible = items.filter((item) => {
+    const hay = `${item.text || ""} ${item.tag || ""} ${item.url || ""} ${item.status || ""}`.toLowerCase();
+    return hay.includes(libraryFilterText.trim().toLowerCase()) && (!statusFilter || item.status === statusFilter);
+  });
   if (!items.length) {
     els.library.replaceChildren(metaText("素材库还是空的。可以收入当前材料，或在生成草稿后点「入库」。"));
     return;
@@ -2156,7 +2241,7 @@ async function renderLibrary() {
       const article = document.createElement("article");
       article.dataset.id = item.id;
       article.append(
-        textEl("p", item.tag ? `${item.tag} · 素材` : "素材", "who"),
+        textEl("p", `${item.status || "待改写"} · ${item.tag || "素材"}`, "who"),
         textEl("p", item.text),
         actionRow([
           makeButton("用作草稿", "tonal", () => {
@@ -2164,6 +2249,13 @@ async function renderLibrary() {
             updateCharCount();
           }),
           item.url ? makeButton("打开来源", "outlined", () => runSafe(() => openUrl(item.url))) : null,
+          makeButton("展开", "outlined", () => article.classList.toggle("expanded")),
+          makeButton("已发布", "outlined", () =>
+            runSafe(async () => {
+              await send("UPDATE_LIBRARY_ITEM", { id: item.id, patch: { status: "已发布" } });
+              await renderLibrary();
+            })
+          ),
           makeButton("改标签", "outlined", () =>
             runSafe(async () => {
               const tag = els.libraryTagInput?.value.trim() || "";
@@ -2361,10 +2453,14 @@ async function generateWithModel(payload) {
     context: payload.context || {},
     instruction: payload.instruction || "",
   });
-  return chatCompletion(settings, messages);
+  return chatCompletion(settings, messages, {
+    temperature: temperatureForAction(payload.action, settings.temperature),
+    signal: payload.signal,
+    onDelta: payload.onDelta,
+  });
 }
 
-async function generateDraftImage(draft) {
+async function generateDraftImage(draft, options = {}) {
   if (!(await ensurePageContent())) return;
   const text = String(draft || "").trim();
   if (!text) throw new Error("请先生成或填写二创草稿，再配图。");
@@ -2384,7 +2480,13 @@ async function generateDraftImage(draft) {
   try {
     const settings = await send("GET_SETTINGS");
     const spec = xImageSpec(count, activeGenerationContext());
-    const promptResult = await generateWithModel({
+    if (classifyImageIntent(text, activeGenerationContext() || {}).intent === "proof") {
+      setHint("这条主张适合真实截图或数据图。生图不能冒充证据。");
+    }
+    generationAbort = generationAbort || new AbortController();
+    const promptResult = lastImagePlan && options.redrawIndex != null
+      ? { text: lastImagePlan.raw }
+      : await generateWithModel({
       action: "imagePrompt",
       context: {
         ...buildGenerationContext("recreate"),
@@ -2393,8 +2495,10 @@ async function generateDraftImage(draft) {
         imageSpec: spec.label,
       },
       instruction: lockedGenerationContext?.instruction || els.instruction.value.trim(),
+      signal: generationAbort.signal,
     });
     const plan = parseImagePlan(promptResult.text, count);
+    lastImagePlan = plan;
     if (!plan.shots.length) throw new Error("模型没有返回可用的配图提示词。");
     let alt = plan.alt;
     if (!alt) {
@@ -2409,6 +2513,12 @@ async function generateDraftImage(draft) {
     const images = [];
     const prompts = [];
     for (let index = 0; index < count; index += 1) {
+      if (options.redrawIndex != null && index !== Number(options.redrawIndex) && draftImageState?.images?.[index]) {
+        images.push(draftImageState.images[index]);
+        prompts.push(lastImagePrompts[index] || "");
+        continue;
+      }
+      if (generationAbort?.signal.aborted) throw new Error("已停止生成。");
       setGenerationBusyLabel(`正在生成第 ${index + 1}/${count} 张配图…`);
       const prompt = composeXImagePrompt({
         shot: plan.shots[index],
@@ -2421,12 +2531,14 @@ async function generateDraftImage(draft) {
         spec,
       });
       prompts.push(prompt);
-      const result = await generateImage(settings, prompt, 1, { spec });
+      const result = await generateImage(settings, prompt, 1, { spec, signal: generationAbort?.signal });
+      const src = await compressImageSrc(result.images[0].src, spec);
       images.push({
-        src: result.images[0].src,
+        src,
         alt: `${alt}（${index + 1}/${count}）`,
       });
     }
+    lastImagePrompts = prompts;
     renderDraftImages({
       images,
       alt,
@@ -2434,6 +2546,9 @@ async function generateDraftImage(draft) {
     });
     const imageType = plan.type || classifyImageIntent(text, activeGenerationContext() || {}).label;
     setHint(`已按「${imageType}」生成 ${images.length} 张配图，规格按 ${spec.aspectRatio} 适配 X。填入或发送时会插入发帖框。`);
+  } catch (error) {
+    if (lastImagePlan) setHint(`配图失败，分镜还在。可点「重配图」重试。${error.message || error}`, true);
+    throw error;
   } finally {
     endGenerationLock();
   }
@@ -2459,6 +2574,9 @@ async function loadImageCount() {
     if ([...els.imageCount.options].some((option) => option.value === value)) els.imageCount.value = value;
   }
   syncImageCountLabel();
+  if (Number(els.imageCount?.value) === 4) {
+    setHint("研究样本里多数高浏览图片帖只用 1 张图。当前仍沿用你保存的 4 张。");
+  }
 }
 
 async function saveImageCount() {
@@ -2898,7 +3016,12 @@ function undoDraft() {
 async function rememberDraftHistory(action, text) {
   if (previewMode || !String(text || "").trim()) return;
   const context = activeGenerationContext();
-  await send("PUSH_DRAFT_HISTORY", { action, text, url: context.tweetUrl || context.url || currentContext?.tweetUrl || currentContext?.url || "" });
+  await send("PUSH_DRAFT_HISTORY", {
+    action,
+    text,
+    alt: draftImageState?.alt || "",
+    url: context.tweetUrl || context.url || currentContext?.tweetUrl || currentContext?.url || "",
+  });
   await renderDraftHistory();
 }
 
@@ -2946,8 +3069,12 @@ async function engageCurrent(kind) {
 }
 
 function runLocalCheck() {
-  const result = localPublishCheck(els.output.value, { ...(currentContext || {}), postLimit });
-  renderInsight(result.ok ? ["本地检查通过，仍建议你再读一遍。"] : result.issues);
+  const result = localPublishCheck(els.output.value, {
+    ...(currentContext || {}),
+    postLimit,
+    needsRealProof: classifyImageIntent(els.output.value, currentContext || {}).intent === "proof",
+  });
+  renderInsight(result.ok ? ["本地检查通过，仍建议你再读一遍。"] : result.issues, result.fixes);
   switchTab("ops");
   runSafe(() => markChecklist("preflight"));
   setHint(result.ok ? "本地检查通过。" : `本地检查发现 ${result.issues.length} 个问题。`, !result.ok);
@@ -3148,13 +3275,21 @@ async function exportLibrary() {
   setHint(`已导出 ${items.length} 条素材。`);
 }
 
-function renderInsight(lines) {
+function renderInsight(lines, fixes = []) {
   if (!els.opsInsight) return;
   els.opsInsight.replaceChildren(
     ...lines.map((line) => {
       const card = document.createElement("article");
       card.className = "ops-card";
       card.append(textEl("p", line));
+      const fix = fixes.find((item) => item.issue === line);
+      if (fix?.action === "append-source") {
+        card.append(makeButton("补上来源", "tonal", () => {
+          els.output.value = formatPublishDraft("recreate", els.output.value, currentContext || {});
+          updateCharCount();
+        }));
+      }
+      if (fix?.action === "split-link") card.append(makeButton("拆到一楼", "tonal", splitDraftLinks));
       return card;
     })
   );
@@ -3641,6 +3776,91 @@ async function markChecklist(id) {
   await renderChecklist();
 }
 
+function firstVariant(text) {
+  return String(text || "")
+    .split(/\n+/)
+    .map((line) => line.replace(/^\s*\d+[\.\/、\)]\s*/, "").trim())
+    .find(Boolean) || "";
+}
+
+function renderVariantChips(text) {
+  if (!els.variantChips) return;
+  const items = String(text || "")
+    .split(/\n+/)
+    .map((line) => line.replace(/^\s*\d+[\.\/、\)]\s*/, "").trim())
+    .filter(Boolean);
+  els.variantChips.hidden = !items.length;
+  els.variantChips.replaceChildren(
+    ...items.map((item, index) =>
+      makeButton(`候选 ${index + 1}`, "tonal", () => {
+        rememberDraft();
+        els.output.value = item;
+        updateCharCount();
+      })
+    )
+  );
+}
+
+function applyVoicePreset() {
+  if (els.voicePreset?.value === "tech-zh") {
+    els.tone.value = "builder";
+    els.instruction.value = "面向中文科技读者，少营销，保留术语，来源可核对。";
+    runSafe(persistWritingPrefs);
+  }
+}
+
+async function compressImageSrc(src, spec) {
+  if (!src || previewMode) return src;
+  try {
+    const image = new Image();
+    image.src = src;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = spec?.width || image.width;
+    canvas.height = spec?.height || image.height;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.86);
+  } catch {
+    return src;
+  }
+}
+
+async function exportFullBackup() {
+  const payload = previewMode ? {} : await send("EXPORT_BACKUP");
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "xops-backup.json";
+  link.click();
+  URL.revokeObjectURL(url);
+  setHint("已导出本机备份，不含 API Key。");
+}
+
+async function importFullBackup() {
+  const file = els.importBackupFile?.files?.[0];
+  if (!file) return;
+  const payload = JSON.parse(await file.text());
+  await send("IMPORT_BACKUP", payload);
+  els.importBackupFile.value = "";
+  await renderLibrary();
+  await renderBookmarks();
+  setHint("已导入备份。API Key 仍使用本机现有设置。");
+}
+
+async function showWeeklyRecap() {
+  const drafts = previewMode ? [] : await send("GET_DRAFT_HISTORY");
+  const log = previewMode ? [] : await send("GET_OPS_LOG");
+  const published = drafts.filter((item) => item.action === "published").length;
+  renderInsight([
+    `本机草稿 ${drafts.length} 条，其中标记已提交 ${published} 条。`,
+    `最近操作 ${Math.min(log.length, 8)} 条：${log.slice(0, 8).map((item) => item.action).join("、") || "无"}`,
+    "复盘只统计本机记录，不是 X 后台数据。",
+  ]);
+  switchTab("ops");
+}
+
 const COMMANDS = [
   ["折叠预演", showFoldPreview],
   ["拆到一楼", splitDraftLinks],
@@ -3657,6 +3877,9 @@ const COMMANDS = [
   ["改写成 X", () => runSafe(() => generate("recreate"))],
   ["搜索同类帖", () => runSafe(searchSimilar)],
   ["打开设置", () => runSafe(openSettingsDialog)],
+  ["打开来源页", () => runSafe(() => openUrl(currentContext?.tweetUrl || currentContext?.url))],
+  ["停止生成", cancelGeneration],
+  ["每周复盘", () => runSafe(showWeeklyRecap)],
 ];
 
 function openCommandPalette() {

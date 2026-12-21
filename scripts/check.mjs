@@ -10,7 +10,9 @@ import {
   xImageSpec,
 } from "../src/lib/image-prompt.js";
 import { buildMessages } from "../src/lib/prompts.js";
-import { clipSourceText, detectSourceKind, githubOpenSourceUrl, parseGithubUrl, parseRepoUrl } from "../src/lib/source.js";
+import { clipSourceText, detectSourceKind, githubOpenSourceUrl, parseGithubUrl, parseRepoUrl, sourceHomeUrl } from "../src/lib/source.js";
+import { outlineSourceText, temperatureForAction } from "../src/lib/generation.js";
+import { hasPageContent, normalizePageContext } from "../src/lib/context.js";
 import {
   angleGapNotes,
   buildSearchQueryWithOps,
@@ -108,7 +110,7 @@ assert(content.includes("readTweetText"), "content script joins every visible po
 assert(content.includes("readViews"), "content script reads views from the status timestamp row");
 assert(content.includes('data-article-part="body"'), "content script reads current X articles");
 assert(content.includes("collectContextWhenReady"), "refresh waits for post or article text");
-assert(content.includes('CONTENT_REV = "0.15.1"'), "content script reports the reader revision");
+assert(content.includes('CONTENT_REV = "0.16.0"'), "content script reports the reader revision");
 const sourceReader = readFileSync(new URL("../src/content/source-reader.js", import.meta.url), "utf8");
 assert(sourceReader.includes("#js_content"), "source reader reads WeChat article bodies");
 assert(sourceReader.includes("github-file") && sourceReader.includes("/raw/"), "source reader reads GitHub files");
@@ -117,7 +119,7 @@ assert(sourceReader.includes("readZhihuPage") && sourceReader.includes("readGene
 assert(sourceReader.includes("readVideoPage") && sourceReader.includes("没有读到字幕"), "video sources only use visible title, description, and captions");
 assert(sourceReader.includes("joinedText"), "video captions join every visible subtitle segment");
 assert(sourceReader.includes('meta[name="${property}"]'), "source reader reads both Open Graph and name metadata");
-assert(sourceReader.includes('CONTENT_REV = "0.15.1"'), "source reader reports the reader revision");
+assert(sourceReader.includes('CONTENT_REV = "0.16.0"'), "source reader reports the reader revision");
 assert(sourceReader.includes("startTracking"), "source reader follows in-page navigation");
 assert(sourceReader.includes("emitGeneration"), "source reader ignores stale page reads after navigation");
 assert(sourceReader.includes("请打开一篇掘金文章后再刷新"), "source reader rejects Juejin homepages");
@@ -184,7 +186,10 @@ assert(sidepanelCss.includes("min-height: 0"), "side panel scroll region can shr
 assert(sidepanelCss.includes("::-webkit-scrollbar"), "side panel shows a visible scrollbar");
 assert(sidepanelCss.includes("overflow-y: scroll"), "side panel keeps the scrollbar visible");
 assert(sidepanelHtml.indexOf('class="scroll"') < sidepanelHtml.indexOf('class="context-strip"'), "current post sits inside the page scroll region");
-assert(manifest.version === "0.15.1", "manifest version matches the reader revision");
+assert(manifest.version === "0.16.0", "manifest version matches the reader revision");
+assert(sidepanelHtml.includes('id="cancelGenerateBtn"'), "generation can be cancelled from the overlay");
+assert(sidepanel.includes("temperatureForAction"), "generation uses per-action temperature");
+assert(sidepanel.includes("EXPORT_BACKUP"), "side panel can export a full local backup");
 assert(manifest.host_permissions.includes("https://zhuanlan.zhihu.com/*"), "manifest can read Zhihu articles");
 assert(manifest.host_permissions.includes("https://juejin.cn/*"), "manifest can read Juejin articles");
 assert(manifest.host_permissions.includes("https://arxiv.org/*"), "manifest can read arXiv abstracts");
@@ -195,7 +200,9 @@ assert(manifest.host_permissions.includes("https://youtube.com/*"), "manifest ca
 assert(manifest.host_permissions.includes("https://*.cnblogs.com/*"), "manifest can read personal Cnblogs domains");
 assert(sourceReader.includes("PDF 页读不到稳定正文"), "arXiv PDF pages ask the user to open the abstract or HTML page");
 assert(sourceReader.includes("pageHost") && sourceReader.includes('host === "m.weibo.cn"'), "source reader keeps Weibo mobile hosts and maps Bilibili mobile hosts");
-assert(sourceReader.includes("picked.length >= 20"), "short accidental selections do not replace the article body");
+assert(sourceReader.includes("selectionMin"), "short accidental selections do not replace the article body");
+assert(sourceReader.includes("isNoisyRepoFile"), "lockfiles and generated repository files are rejected as source material");
+assert(sourceReader.includes("loginWall"), "login walls on social sources are reported instead of treated as body text");
 assert(sourceReader.includes("请在微信客户端打开"), "WeChat reader explains when the article body is blocked");
 assert(sourceReader.includes("配图说明"), "WeChat reader keeps visible image captions for later image matching");
 assert(manifest.content_scripts.some((item) => item.js?.includes("src/content/source-reader.js")), "manifest injects the external source reader");
@@ -256,6 +263,9 @@ assert(postingIntervalNotes(new Date(Date.now() - 30 * 60 * 1000).toISOString())
 assert(observeBaseline({
   a: { metrics: { replies: "4", likes: "20", views: "8000", bookmarks: "12" } },
   b: { metrics: { replies: "9", likes: "40", views: "12000", bookmarks: "30" } },
+  c: { metrics: { replies: "3", likes: "18", views: "7000", bookmarks: "9" } },
+  d: { metrics: { replies: "6", likes: "22", views: "9000", bookmarks: "11" } },
+  e: { metrics: { replies: "8", likes: "31", views: "11000", bookmarks: "16" } },
 }).some((item) => item.includes("中位数")), "baseline uses median");
 const llm = readFileSync(new URL("../src/lib/llm.js", import.meta.url), "utf8");
 assert(llm.includes("stream: true"), "model calls stream until the full answer arrives");
@@ -345,6 +355,11 @@ assert(sourceReader.includes("github-release") && sourceReader.includes("release
 assert(clipSourceText("a".repeat(20), 8).includes("后文已截断"), "long source text is clipped before prompting");
 assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "wechat", tweetText: "文章" } }).some((item) => item.content.includes("保留来源链接")), "WeChat recreate asks for an X rewrite with the source link");
 assert(githubOpenSourceUrl("https://github.com/x-half/voice-clone-tts/blob/main/README.md") === "https://github.com/x-half/voice-clone-tts", "GitHub open-source URL collapses file pages to the repo");
+assert(sourceHomeUrl("https://gitlab.com/group/proj/-/blob/main/README.md", "gitlab") === "https://gitlab.com/group/proj", "GitLab open-source URL collapses file pages to the repo");
+assert(temperatureForAction("check", 0.7) === 0.3, "publish checks use a lower temperature");
+assert(outlineSourceText("a".repeat(2000)).includes("材料提纲"), "long source text is outlined before prompting");
+assert(hasPageContent({ tweetText: "正文" }), "normalized page context treats tweet text as readable");
+assert(normalizePageContext({ pageText: "材料", url: "https://example.com" }).tweetText === "材料", "page text fills missing tweet text");
 assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "github", url: "https://github.com/x-half/voice-clone-tts", tweetText: "README" } }).some((item) => item.content.includes("清单体") && item.content.includes("开源地址：https://github.com/x-half/voice-clone-tts")), "GitHub recreate asks for an X tweet with a list body and open-source footer");
 assert(ensureGithubTweetDraft("一段参考音频就能克隆声音。\n\nhttps://github.com/x-half/voice-clone-tts", { sourceKind: "github", url: "https://github.com/x-half/voice-clone-tts" }).endsWith("开源地址：https://github.com/x-half/voice-clone-tts"), "GitHub drafts always end with the open-source address");
 assert(localPublishCheck("能克隆声音。\n- 一段参考音频\n- 自备 clip\n\n开源地址：https://github.com/x-half/voice-clone-tts", { sourceKind: "github", url: "https://github.com/x-half/voice-clone-tts", tweetText: "README 很长而且完全不同" }).issues.every((item) => !item.includes("最后一行") && !item.includes("来源链接")), "GitHub drafts with a list and footer pass the source checks");

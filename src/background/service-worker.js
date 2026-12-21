@@ -26,6 +26,8 @@ import {
   updateLibraryItem,
   importLibrary,
   importBookmarks,
+  exportBackup,
+  importBackup,
 } from "../lib/storage.js";
 
 function enableSidePanelOnAction() {
@@ -130,6 +132,10 @@ async function handleMessage(message) {
       return loadLastPostAt();
     case "SAVE_LAST_POST_AT":
       return saveLastPostAt(message.payload?.value);
+    case "EXPORT_BACKUP":
+      return exportBackup();
+    case "IMPORT_BACKUP":
+      return importBackup(message.payload || {});
     default:
       throw new Error("未知请求");
   }

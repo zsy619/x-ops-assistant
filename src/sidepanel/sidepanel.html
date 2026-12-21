@@ -68,6 +68,7 @@
       <div class="context-actions">
         <button id="analyzeBtn" type="button">分析</button>
         <button id="recreateBtn" class="tonal" type="button">二创</button>
+        <button id="pipelineBtn" class="outlined" type="button">三条候选</button>
         <button id="bookmarkBtn" class="outlined" type="button">收藏</button>
         <button id="saveSourceBtn" class="outlined" type="button">收入材料</button>
       </div>
@@ -92,6 +93,13 @@
       <label class="field">
         <span>补充要求</span>
         <input id="instruction" type="text" placeholder="例如：更口语、保留数据、面向开发者" />
+      </label>
+      <label class="field">
+        <span>口吻预设</span>
+        <select id="voicePreset">
+          <option value="">当前补充要求</option>
+          <option value="tech-zh">中文科技号</option>
+        </select>
       </label>
       <div class="prefs-row">
         <label class="inline">
@@ -230,6 +238,8 @@
           <button id="cashSearchBtn" class="outlined" type="button">现金标签</button>
           <button id="competitorSearchBtn" class="outlined" type="button">竞品账号</button>
           <button id="spacesSearchBtn" class="outlined" type="button">Spaces</button>
+          <button id="bookmarkSearchBtn" class="outlined" type="button">高收藏</button>
+          <button id="imageSearchBtn" class="outlined" type="button">只要带图</button>
         </div>
         <details class="advanced-filters">
           <summary>高级筛选</summary>
@@ -374,12 +384,24 @@
             <span>入库标签</span>
             <input id="libraryTagInput" type="text" placeholder="可选" />
           </label>
+          <label class="field">
+            <span>素材状态</span>
+            <select id="libraryStatusFilter">
+              <option value="">全部</option>
+              <option value="待改写">待改写</option>
+              <option value="已发布">已发布</option>
+              <option value="放弃">放弃</option>
+            </select>
+          </label>
         </div>
         <div class="chip-actions">
           <button id="exportLibraryBtn" class="outlined" type="button">导出素材</button>
           <button id="importLibraryBtn" class="outlined" type="button">导入素材</button>
           <input id="importLibraryFile" type="file" accept="application/json" hidden />
           <button id="exportBookmarksBtn" class="outlined" type="button">导出收藏</button>
+          <button id="exportBackupBtn" class="outlined" type="button">完整备份</button>
+          <button id="importBackupBtn" class="outlined" type="button">导入备份</button>
+          <input id="importBackupFile" type="file" accept="application/json" hidden />
           <button id="importBookmarksBtn" class="outlined" type="button">导入收藏</button>
           <input id="importBookmarksFile" type="file" accept="application/json" hidden />
         </div>
@@ -424,6 +446,7 @@
             <button id="angleGapOpsBtn" class="tonal" type="button">切口对照</button>
             <button id="exportWatchBtn" class="tonal" type="button">导出观察</button>
             <button id="exportAnalysisBtn" class="tonal" type="button">导出分析</button>
+            <button id="weeklyRecapBtn" class="tonal" type="button">每周复盘</button>
             <button id="homePostsBtn" class="tonal" type="button">可见帖</button>
             <button id="mentionQueueBtn" class="tonal" type="button">提及入清单</button>
           </div>
@@ -475,9 +498,9 @@
             <span>状态</span>
             <select id="featureStatus">
               <option value="">全部状态</option>
-              <option value="已有">已有</option>
-              <option value="本轮">本轮</option>
-              <option value="后续">后续</option>
+              <option value="已交付">已交付</option>
+              <option value="未做">未做</option>
+              <option value="平台">平台</option>
               <option value="平台">平台</option>
             </select>
           </label>
@@ -531,6 +554,7 @@
           <p id="draftImageAlt" class="meta"></p>
           <div class="chip-actions">
             <button id="regenImageBtn" class="outlined" type="button">重配图</button>
+            <button id="redrawImageBtn" class="outlined" type="button">重绘当前张</button>
             <button id="downloadImageBtn" class="outlined" type="button">下载全部</button>
             <button id="copyImageAltBtn" class="outlined" type="button">复制说明</button>
           </div>
@@ -556,6 +580,8 @@
         <button id="sendReplyBtn" class="act-reply" type="button">发送评论</button>
         <button id="sendPostBtn" class="act-post" type="button">发送改写</button>
       </div>
+      <div id="variantChips" class="chips" hidden></div>
+      <pre id="analysisPane" class="analysis-pane" hidden></pre>
       <p id="hint" class="hint" role="status" aria-live="polite">发送和收藏都要确认后才会执行。</p>
     </section>
     <div id="snackbar" class="snackbar" hidden role="status" aria-live="polite"></div>
@@ -564,7 +590,8 @@
       <div class="busy-stage">
         <div class="busy-progress" aria-hidden="true"></div>
         <p id="busyTitle" class="busy-title">正在生成…</p>
-        <p class="busy-sub">当前内容已锁定。切换浏览器标签也不会改动这里。</p>
+        <p id="busyLockMeta" class="busy-sub">当前内容已锁定。切换浏览器标签也不会改动这里。</p>
+        <button id="cancelGenerateBtn" class="outlined" type="button">停止生成</button>
       </div>
     </div>
 
@@ -622,6 +649,10 @@
             <span>Temperature</span>
             <input id="settingsTemperature" type="number" min="0" max="2" step="0.1" />
           </label>
+          <label class="field">
+            <span>生图模型</span>
+            <input id="settingsImageModel" type="text" placeholder="dall-e-3 或 image-01" />
+          </label>
         </section>
         <section class="settings-block">
           <p class="group-label">发布额度</p>
@@ -638,7 +669,8 @@
           <button id="settingsSaveBtn" type="button">保存</button>
         </div>
         <p id="settingsStatus" class="meta">保存后即可在侧栏生成草稿。</p>
-        <p id="appVersion" class="meta">v0.15.1</p>
+        <p id="appVersion" class="meta">v0.16.0</p>
+        <p class="meta">不做：自动连发、批量互动、伪造截图证据。</p>
       </section>
     </div>
 
@@ -648,6 +680,7 @@
       <img id="imagePreviewImg" alt="" />
       <button id="nextImagePreview" class="image-preview-nav next" type="button" aria-label="下一张">›</button>
       <p id="imagePreviewMeta" class="image-preview-meta"></p>
+      <p class="meta">预览按手机时间线宽度裁切，实际展示以 X 为准。</p>
     </div>
 
     <div id="commandOverlay" class="overlay" hidden>

@@ -3,7 +3,7 @@
   if (isSameLiveSession()) return;
   teardownPreviousSession();
 
-  const CONTENT_REV = "0.15.1";
+  const CONTENT_REV = "0.16.0";
   const MAX_WECHAT = 16000;
   const MAX_GITHUB = 12000;
   let lastSignature = "";
@@ -29,7 +29,7 @@
     } catch {
       // runtime may already be gone
     }
-    clearInterval(hrefTimer);
+    hrefTimer?.disconnect?.();
     window.removeEventListener("popstate", scheduleEmit);
   };
 
@@ -65,12 +65,28 @@
   }
 
   function startTracking() {
-    hrefTimer = setInterval(() => {
+    const notify = () => {
       if (location.href === lastHref) return;
       lastHref = location.href;
       scheduleEmit();
-    }, 800);
+    };
+    const wrap = (method) => {
+      const original = history[method];
+      history[method] = function (...args) {
+        const result = original.apply(this, args);
+        notify();
+        return result;
+      };
+    };
+    wrap("pushState");
+    wrap("replaceState");
     window.addEventListener("popstate", scheduleEmit);
+    const observer = new MutationObserver(() => {
+      if (location.href !== lastHref) notify();
+      else scheduleEmit();
+    });
+    observer.observe(document.documentElement, { childList: true, subtree: true });
+    hrefTimer = observer;
     scheduleEmit();
   }
 
@@ -110,6 +126,7 @@
       if (!/\/(detail|status)\//.test(location.pathname) && !/\/\d{5,}\/[A-Za-z0-9]+/.test(location.pathname)) {
         return emptyContext("weibo", "请打开一条微博详情后再刷新。");
       }
+      if (loginWall()) return emptyContext("weibo", "当前微博页需要登录后才能读到正文。请先登录，或选中文字后再刷新。");
       return readWeiboPage();
     }
     if (host.endsWith("okjike.com")) return readArticlePage("jike", "即刻", ["h1"], ["article", ".content", "main"]);
@@ -152,10 +169,12 @@
     }
     if (host === "xiaohongshu.com") {
       if (!/\/explore\/|\/discovery\/item\//.test(location.pathname)) return emptyContext("xiaohongshu", "请打开一条小红书笔记后再刷新。");
+      if (loginWall()) return emptyContext("xiaohongshu", "当前小红书页需要登录后才能读到笔记正文。请先登录，或选中文字后再刷新。");
       return readGuardedPage("xiaohongshu", "小红书", ["#detail-title", "h1"], ["#detail-desc", ".note-text", ".desc"]);
     }
     if (host === "linkedin.com") {
       if (!/\/feed\/update\/|\/posts\/|\/pulse\//.test(location.pathname)) return emptyContext("linkedin", "请打开一条 LinkedIn 帖子或文章后再刷新。");
+      if (loginWall()) return emptyContext("linkedin", "当前 LinkedIn 页需要登录后才能读到正文。请先登录，或选中文字后再刷新。");
       return readGuardedPage("linkedin", "LinkedIn", ["h1"], [".feed-shared-update-v2", ".update-components-text", "article"]);
     }
     if (host === "reddit.com") {
@@ -188,10 +207,24 @@
     }
     if (host === "yuque.com" || host.endsWith(".yuque.com")) {
       if (location.pathname.split("/").filter(Boolean).length < 2) return emptyContext("yuque", "请打开一篇语雀文档后再刷新。");
+      await waitFor(() => firstText([".ne-viewer-body", ".lake-content", "h1"]), 40);
+      if (!firstText([".ne-viewer-body", ".lake-content", "article"])) {
+        return emptyContext("yuque", "语雀正文还没加载出来。请等页面展开，或选中文字后再刷新。");
+      }
       return readArticlePage("yuque", "语雀", ["h1"], [".ne-viewer-body", "article", ".lake-content"]);
     }
-    if (host === "notion.so" || host.endsWith(".notion.site")) return readArticlePage("notion", "Notion", ["h1"], [".notion-page-content", "main", "article"]);
+    if (host === "notion.so" || host.endsWith(".notion.site")) {
+      await waitFor(() => firstText([".notion-page-content", "h1", "article"]), 40);
+      if (!firstText([".notion-page-content", "article", "main"])) {
+        return emptyContext("notion", "Notion 正文还没加载出来。请等页面展开，或选中文字后再刷新。");
+      }
+      return readArticlePage("notion", "Notion", ["h1"], [".notion-page-content", "main", "article"]);
+    }
     if (host === "feishu.cn" || host.endsWith(".feishu.cn") || host.endsWith(".larksuite.com")) {
+      await waitFor(() => firstText([".wiki-content", ".doc-content", "h1"]), 40);
+      if (!firstText([".wiki-content", ".doc-content", "article", "main"])) {
+        return emptyContext("feishu", "飞书文档正文还没加载出来。请等页面展开，或选中文字后再刷新。");
+      }
       return readArticlePage("feishu", "飞书", ["h1"], [".wiki-content", ".doc-content", "article", "main"]);
     }
     return readGenericArticle();
@@ -211,8 +244,17 @@
     const selection = String(window.getSelection?.() || "").trim();
     const selected = selection.length >= 20 ? selection : "";
     if (!body && !selected) {
-      const blocked = textOf("#js_tags_preview_toast, .share_notice, #js_preview_area") || /环境异常|请在微信客户端打开/.test(document.body?.textContent || "");
-      return emptyContext("wechat", blocked ? "这篇公众号文章当前读不到正文，可能需要在微信里打开或登录后再刷新。" : "没有读到公众号正文。请打开一篇可阅读的文章后再刷新。");
+      const pageText = document.body?.textContent || "";
+      const blocked = textOf("#js_tags_preview_toast, .share_notice, #js_preview_area") || /环境异常|请在微信客户端打开|验证/.test(pageText);
+      const missingArticle = !document.querySelector("#js_content, #activity-name");
+      return emptyContext(
+        "wechat",
+        blocked
+          ? "这篇公众号文章被登录墙或验证页拦住了。请在微信里打开，或完成验证后再刷新。"
+          : missingArticle
+            ? "当前页不是可阅读的公众号文章。请打开一篇文章详情后再刷新。"
+            : "没有读到公众号正文。请打开一篇可阅读的文章后再刷新。"
+      );
     }
     return {
       url: location.href,
@@ -240,14 +282,20 @@
     const info = parseGithubLocation(location.href);
     if (!info) return emptyContext("github", "当前 GitHub 页还不能作为材料。请打开仓库首页、文件、Issue、Discussion、Release 或 PR。");
     const rawSelection = String(window.getSelection?.() || "").trim();
-    const selection = rawSelection.length >= 20 ? rawSelection : "";
+    const selection = rawSelection.length >= selectionMin("github") ? rawSelection : "";
     let body = "";
     let pageKind = "github";
     let title = document.title;
     if (info.kind === "file") {
       pageKind = "github-file";
       title = `${info.owner}/${info.repo}/${info.path}`;
+      if (isNoisyRepoFile(info.path)) {
+        return emptyContext("github-file", "这是锁文件、压缩产物或生成文件。请改开 README、Issue 或源码文件后再刷新。");
+      }
       body = selection || (await readGithubFile(info));
+      if (body.length > 20000) {
+        return emptyContext("github-file", "这个文件太长，不适合直接当材料。请改开 README，或只选中要改写的片段。");
+      }
     } else if (info.kind === "issue" || info.kind === "pr" || info.kind === "discussion") {
       pageKind = info.kind === "pr" ? "github-pr" : info.kind === "discussion" ? "github-discussion" : "github-issue";
       await waitFor(() => issueTitle() || issueBody());
@@ -406,13 +454,16 @@
       return emptyContext(sourceKind, "当前仓库页还不能作为材料。请打开 README、文件、Issue 或合并请求。");
     }
     const rawSelection = String(window.getSelection?.() || "").trim();
-    const selection = rawSelection.length >= 20 ? rawSelection : "";
+    const selection = rawSelection.length >= selectionMin(sourceKind) ? rawSelection : "";
     let body = "";
     let pageKind = sourceKind;
     let title = document.title;
     if (info.kind === "file") {
       pageKind = `${sourceKind}-file`;
       title = `${info.owner}/${info.repo}/${info.path}`;
+      if (isNoisyRepoFile(info.path)) {
+        return emptyContext(`${sourceKind}-file`, "这是锁文件、压缩产物或生成文件。请改开 README、Issue 或源码文件后再刷新。");
+      }
       body = selection || (await readGithubFile(info, sourceKind));
     } else if (info.kind === "issue" || info.kind === "pr" || info.kind === "discussion") {
       pageKind = info.kind === "pr" ? `${sourceKind}-pr` : info.kind === "discussion" ? `${sourceKind}-discussion` : `${sourceKind}-issue`;
@@ -593,10 +644,11 @@
   async function readGenericArticle() {
     await waitFor(() => document.querySelector("article, main, [role='main']") || document.body);
     const selection = String(window.getSelection?.() || "").trim();
-    const selected = selection.length >= 20 ? selection : "";
+    const selected = selection.length >= selectionMin("web") ? selection : "";
     const body = selected || extractReadableText();
-    if (!selected && body.length < 80) {
-      return emptyContext("web", "没有稳定读到正文。请选中要改写的文字后再刷新。");
+    const score = readabilityScore(body);
+    if (!selected && (body.length < 80 || score < 0.35)) {
+      return emptyContext("web", `没有稳定读到正文（可读性 ${Math.round(score * 100)}）。请选中要改写的文字后再刷新。`);
     }
     return materialContext({
       sourceKind: "web",
@@ -612,7 +664,7 @@
 
   function materialContext({ sourceKind, pageKind, title, author = "", handle = "", body = "", selection = "", extra = [], emptyReason }) {
     const picked = String(selection || window.getSelection?.() || "").trim();
-    const useSelection = picked.length >= 20;
+    const useSelection = picked.length >= selectionMin(sourceKind);
     const text = clip(useSelection ? picked : body, 16000);
     if (!text) return emptyContext(pageKind || sourceKind, emptyReason);
     const header = [`来源：${title || document.title}`, author ? `作者：${author}` : "", `链接：${location.href}`, ...extra].filter(Boolean).join("\n");
@@ -778,10 +830,31 @@
     return `${value.slice(0, max).trim()}\n…（后文已截断）`;
   }
 
-  async function waitFor(check) {
-    for (let i = 0; i < 20; i += 1) {
+  async function waitFor(check, rounds = 20) {
+    for (let i = 0; i < rounds; i += 1) {
       if (check()) return;
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
+  }
+
+  function selectionMin(kind) {
+    return ["github", "gitlab", "gitee", "github-file"].includes(kind) ? 8 : 20;
+  }
+
+  function isNoisyRepoFile(path = "") {
+    return /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|composer\.lock|.*\.min\.(js|css)|dist\/|build\/|node_modules\/)/i.test(path);
+  }
+
+  function loginWall() {
+    const text = `${document.title} ${document.body?.innerText || ""}`.slice(0, 1200);
+    return /登录|登入|Sign in|Log in|加入领英|验证身份/.test(text) && !document.querySelector("article, .note-content, [data-testid='tweet']");
+  }
+
+  function readabilityScore(text) {
+    const value = String(text || "");
+    if (!value) return 0;
+    const sentences = value.split(/[。！？.!?]/).filter((item) => item.trim().length > 8).length;
+    const density = Math.min(1, value.length / 400);
+    return Math.min(1, density * 0.6 + Math.min(1, sentences / 4) * 0.4);
   }
 })();

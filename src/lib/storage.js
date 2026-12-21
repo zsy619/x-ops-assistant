@@ -29,15 +29,18 @@ export async function loadLibrary() {
 
 export async function saveLibraryItem(item) {
   const library = await loadLibrary();
-  const next = [
-    {
-      id: crypto.randomUUID(),
-      createdAt: new Date().toISOString(),
-      ...item,
-    },
-    ...library,
-  ].slice(0, 200);
+  const key = libraryKey(item);
+  const existing = library.find((entry) => libraryKey(entry) === key);
+  const nextItem = {
+    id: existing?.id || crypto.randomUUID(),
+    createdAt: existing?.createdAt || new Date().toISOString(),
+    status: item.status || existing?.status || "待改写",
+    ...item,
+  };
+  const rest = library.filter((entry) => entry.id !== nextItem.id && libraryKey(entry) !== key);
+  const next = [nextItem, ...rest].slice(0, 200);
   await chrome.storage.local.set({ [LIBRARY_KEY]: next });
+  next.trimmed = library.length >= 200 && !existing;
   return next;
 }
 
@@ -58,12 +61,13 @@ export async function updateLibraryItem(id, patch = {}) {
 export async function importLibrary(items) {
   const incoming = Array.isArray(items) ? items : [];
   const library = await loadLibrary();
-  const seen = new Set(library.map((item) => item.text));
+  const seen = new Set(library.map((item) => libraryKey(item)));
   const merged = [...library];
   for (const item of incoming) {
     const text = String(item?.text || "").trim();
-    if (!text || seen.has(text)) continue;
-    seen.add(text);
+    const key = libraryKey({ ...item, text });
+    if (!text || seen.has(key)) continue;
+    seen.add(key);
     merged.unshift({
       id: item.id || crypto.randomUUID(),
       createdAt: item.createdAt || new Date().toISOString(),
@@ -72,6 +76,7 @@ export async function importLibrary(items) {
       author: item.author || "",
       source: item.source || "",
       tag: item.tag || "",
+      status: item.status || "待改写",
     });
   }
   const next = merged.slice(0, 200);
@@ -130,6 +135,7 @@ export async function pushDraftHistory(item) {
     },
     ...history,
   ].slice(0, 30);
+  if (history.length >= 30) next.trimmed = true;
   await chrome.storage.local.set({ [DRAFTS_KEY]: next });
   return next;
 }
@@ -159,7 +165,8 @@ export async function appendOpsLog(entry) {
     {
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
-      ...entry,
+      action: entry.action || "",
+      detail: redactLogDetail(entry.detail || ""),
     },
     ...log,
   ].slice(0, 80);
@@ -185,8 +192,53 @@ export async function loadWatchMap() {
 export async function saveWatchSnapshot(key, snapshot) {
   const map = await loadWatchMap();
   map[key] = snapshot;
+  const keys = Object.keys(map);
+  if (keys.length > 80) {
+    keys
+      .sort((a, b) => String(map[a]?.capturedAt || "").localeCompare(String(map[b]?.capturedAt || "")))
+      .slice(0, keys.length - 80)
+      .forEach((old) => delete map[old]);
+  }
   await chrome.storage.local.set({ [WATCH_KEY]: map });
   return map;
+}
+
+export async function exportBackup() {
+  const data = await chrome.storage.local.get(null);
+  const settings = { ...(data[SETTINGS_KEY] || {}) };
+  delete settings.apiKey;
+  return {
+    exportedAt: new Date().toISOString(),
+    settings,
+    library: data[LIBRARY_KEY] || [],
+    bookmarks: data[BOOKMARKS_KEY] || [],
+    drafts: data[DRAFTS_KEY] || [],
+    searches: data[SEARCHES_KEY] || [],
+    log: data[LOG_KEY] || [],
+    checklist: data[CHECKLIST_KEY] || {},
+    watch: data[WATCH_KEY] || {},
+    lastPostAt: data[LAST_POST_KEY] || "",
+  };
+}
+
+export async function importBackup(payload = {}) {
+  const current = await loadSettings();
+  if (payload.settings) await saveSettings({ ...payload.settings, apiKey: current.apiKey });
+  if (Array.isArray(payload.library)) await chrome.storage.local.set({ [LIBRARY_KEY]: payload.library.slice(0, 200) });
+  if (Array.isArray(payload.bookmarks)) await chrome.storage.local.set({ [BOOKMARKS_KEY]: payload.bookmarks.slice(0, 200) });
+  if (Array.isArray(payload.drafts)) await chrome.storage.local.set({ [DRAFTS_KEY]: payload.drafts.slice(0, 30) });
+  return true;
+}
+
+function libraryKey(item = {}) {
+  return `${String(item.url || "").trim()}|${String(item.text || "").trim()}`;
+}
+
+function redactLogDetail(detail) {
+  return String(detail || "")
+    .replace(/sk-[A-Za-z0-9_-]+/g, "[key]")
+    .replace(/Bearer\s+\S+/gi, "Bearer [key]")
+    .slice(0, 180);
 }
 
 export async function loadLastPostAt() {

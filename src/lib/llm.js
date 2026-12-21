@@ -1,7 +1,9 @@
-export async function chatCompletion(settings, messages) {
+export async function chatCompletion(settings, messages, options = {}) {
   assertSettings(settings);
 
   const endpoint = joinUrl(normalizeBaseUrl(settings.baseUrl), "/chat/completions");
+  const timeout = AbortSignal.timeout(120000);
+  const signal = mergeSignals(options.signal, timeout);
   let response;
   try {
     response = await fetch(endpoint, {
@@ -12,13 +14,14 @@ export async function chatCompletion(settings, messages) {
       },
       body: JSON.stringify({
         model: settings.model,
-        temperature: Number(settings.temperature) || 0.7,
+        temperature: Number(options.temperature ?? settings.temperature) || 0.7,
         messages,
         stream: true,
       }),
-      signal: AbortSignal.timeout(120000),
+      signal,
     });
   } catch (error) {
+    if (options.signal?.aborted) throw new Error("已停止生成。");
     if (error?.name === "TimeoutError" || error?.name === "AbortError") {
       throw new Error("大模型接口超过 2 分钟没有返回。请检查网络、模型名，或稍后再试。");
     }
@@ -30,7 +33,7 @@ export async function chatCompletion(settings, messages) {
     throw new Error(`大模型接口返回 ${response.status}：${readErrorDetail(raw, response.statusText)}`);
   }
 
-  const result = await readCompletion(response, settings.model);
+  const result = await readCompletion(response, settings.model, options.onDelta);
   if (!result.text) {
     throw new Error("大模型接口没有返回可用文本。请检查模型名和接口兼容性。");
   }
@@ -45,22 +48,23 @@ export async function generateImage(settings, prompt, count = 1, options = {}) {
   const spec = options.spec || null;
   const baseUrl = normalizeBaseUrl(settings.baseUrl);
   const images = isMiniMaxBase(baseUrl)
-    ? await generateMiniMaxImage(settings, baseUrl, text, total, spec)
-    : await generateOpenAiImage(settings, baseUrl, text, total, spec);
+    ? await generateMiniMaxImage(settings, baseUrl, text, total, spec, options.signal)
+    : await generateOpenAiImage(settings, baseUrl, text, total, spec, options.signal);
   if (!images.length) throw new Error("生图接口没有返回可用图片。");
   return { images, prompt: text };
 }
 
-async function generateMiniMaxImage(settings, baseUrl, prompt, count, spec) {
+async function generateMiniMaxImage(settings, baseUrl, prompt, count, spec, userSignal) {
+  const timeout = AbortSignal.timeout(120000);
   const response = await fetch(joinUrl(baseUrl, "/image_generation"), {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${settings.apiKey}`,
     },
-    signal: AbortSignal.timeout(120000),
+    signal: mergeSignals(userSignal, timeout),
     body: JSON.stringify({
-      model: "image-01",
+      model: settings.imageModel || "image-01",
       prompt: prompt.slice(0, 1500),
       ...(spec?.width && spec?.height
         ? { width: spec.width, height: spec.height }
@@ -88,8 +92,8 @@ async function generateMiniMaxImage(settings, baseUrl, prompt, count, spec) {
   return images.slice(0, count);
 }
 
-async function generateOpenAiImage(settings, baseUrl, prompt, count, spec) {
-  const model = /dall-e|gpt-image|image/i.test(settings.model) ? settings.model : "dall-e-3";
+async function generateOpenAiImage(settings, baseUrl, prompt, count, spec, userSignal) {
+  const model = settings.imageModel || (/dall-e|gpt-image|image/i.test(settings.model) ? settings.model : "dall-e-3");
   const batch = /dall-e-3/i.test(model) ? 1 : count;
   const images = [];
   while (images.length < count) {
@@ -99,7 +103,7 @@ async function generateOpenAiImage(settings, baseUrl, prompt, count, spec) {
         "Content-Type": "application/json",
         Authorization: `Bearer ${settings.apiKey}`,
       },
-      signal: AbortSignal.timeout(120000),
+      signal: mergeSignals(userSignal, AbortSignal.timeout(120000)),
       body: JSON.stringify({
         model,
         prompt: prompt.slice(0, 1500),
@@ -142,7 +146,7 @@ export async function testConnection(settings) {
   return result;
 }
 
-async function readCompletion(response, fallbackModel) {
+async function readCompletion(response, fallbackModel, onDelta) {
   const contentType = response.headers.get("content-type") || "";
   if (contentType.includes("application/json") && !contentType.includes("event-stream")) {
     return parseJsonCompletion(await response.text(), fallbackModel);
@@ -150,16 +154,17 @@ async function readCompletion(response, fallbackModel) {
   if (!response.body) {
     return parseMaybeSse(await response.text(), fallbackModel);
   }
-  return readSseCompletion(response.body, fallbackModel);
+  return readSseCompletion(response.body, fallbackModel, onDelta);
 }
 
-async function readSseCompletion(body, fallbackModel) {
+async function readSseCompletion(body, fallbackModel, onDelta) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
   let raw = "";
   let content = "";
   let model = fallbackModel;
+  let usage = null;
 
   while (true) {
     const { done, value } = await reader.read();
@@ -173,7 +178,9 @@ async function readSseCompletion(body, fallbackModel) {
       const parsed = consumeSseLine(line);
       if (!parsed) continue;
       model = parsed.model || model;
+      usage = parsed.usage || usage;
       content += parsed.content;
+      if (parsed.content && typeof onDelta === "function") onDelta(content);
     }
   }
 
@@ -182,12 +189,14 @@ async function readSseCompletion(body, fallbackModel) {
     const parsed = consumeSseLine(buffer);
     if (parsed) {
       model = parsed.model || model;
+      usage = parsed.usage || usage;
       content += parsed.content;
+      if (parsed.content && typeof onDelta === "function") onDelta(content);
     }
   }
 
   const text = content.trim();
-  if (text) return { text, model, usage: null };
+  if (text) return { text, model, usage };
   return parseMaybeSse(raw, fallbackModel);
 }
 
@@ -223,6 +232,7 @@ function consumeSseLine(line) {
   const message = choice.message || {};
   return {
     model: data?.model || "",
+    usage: data?.usage || null,
     content: normalizeContent(delta.content) || (!delta.content && message.content ? normalizeContent(message.content) : ""),
   };
 }
@@ -282,4 +292,14 @@ function normalizeBaseUrl(baseUrl) {
 
 function joinUrl(baseUrl, path) {
   return `${String(baseUrl).replace(/\/+$/, "")}${path}`;
+}
+
+function mergeSignals(userSignal, timeout) {
+  if (!userSignal) return timeout;
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (userSignal.aborted || timeout.aborted) controller.abort();
+  userSignal.addEventListener("abort", abort, { once: true });
+  timeout.addEventListener("abort", abort, { once: true });
+  return controller.signal;
 }

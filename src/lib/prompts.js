@@ -1,5 +1,6 @@
 import { classifyImageIntent } from "./image-prompt.js";
-import { githubOpenSourceUrl } from "./source.js";
+import { outlineSourceText, PROMPT_VERSION } from "./generation.js";
+import { githubOpenSourceUrl, sourceHomeUrl } from "./source.js";
 
 const TONE_HINT = {
   builder: "像一线做事的人在说话，具体、克制、有判断。",
@@ -13,7 +14,8 @@ export function buildMessages({ action, settings, context, instruction }) {
   const language = settings.language === "en" ? "English" : "简体中文";
   const tone = TONE_HINT[settings.tone] || TONE_HINT.builder;
   const system = [
-    "你是 X 账号运营写作助手。",
+    `你是 X 账号运营写作助手。提示词版本 ${PROMPT_VERSION}。`,
+    "默认口吻面向中文科技读者：少营销，保留术语，来源可核对。",
     "只根据给定材料写作或分析，不编造未出现的事实、数据和来源。",
     "材料不足时明确写出不确定之处。",
     action === "reply"
@@ -45,11 +47,12 @@ export function buildMessages({ action, settings, context, instruction }) {
 function actionInstruction(action, context = {}) {
   const source = context.sourceKind || "";
   if (source && source !== "x" && ["post", "rewrite", "recreate", "thread", "shorten"].includes(action)) {
-    if (source === "github") {
+    if (source === "github" || source === "gitlab" || source === "gitee") {
       return githubTweetInstruction(action, context);
     }
-    if (source === "gitlab" || source === "gitee" || source === "npm" || source === "pypi" || source === "huggingface") {
-      return "任务：把当前代码、软件包或模型材料讲成可发布的 X 内容。说明它是什么、解决什么、怎么用、有什么限制。只根据给定页面材料，不编造测试结果、性能数据、下载量或未出现的功能。不要输出可提交的代码补丁。正文里保留来源链接。不要按固定字数截断；一条说不完就改成线程。";
+    if (source === "npm" || source === "pypi" || source === "huggingface") {
+      const home = sourceHomeUrl(context.tweetUrl || context.url || "", source) || context.url || "";
+      return `任务：把当前软件包或模型材料讲成可发布的 X 内容。说明它是什么、解决什么、怎么用、有什么限制。只根据给定页面材料，不编造测试结果、性能数据、下载量或未出现的功能。不要输出可提交的代码补丁。最后一行必须写成「项目地址：${home}」。不要按固定字数截断；一条说不完就改成线程。`;
     }
     if (source === "arxiv") {
       return context.pageKind === "arxiv-html"
@@ -116,7 +119,7 @@ function actionInstruction(action, context = {}) {
     case "imageAlt":
       return "任务：为即将配上的图片写一句中文替代文本。只输出这一句，说明画面里有什么，并点出它和当前材料的关系。不要营销语气，不要写提示词。";
     case "translate":
-      return "任务：把给定草稿或当前帖翻译成目标语言。只输出译文，保留专有名词和链接。";
+      return "任务：把给定草稿或当前帖翻译成目标语言。只输出译文，保留专有名词、链接、清单结构和最后一行来源地址。";
     case "hook":
       return "任务：为当前材料写 5 条可用的开头钩子。每行一条，不要编号解释。";
     case "headlines":
@@ -152,7 +155,8 @@ function actionInstruction(action, context = {}) {
 
 function githubTweetInstruction(action, context = {}) {
   const repoUrl = githubRepoUrlFromContext(context);
-  const footer = repoUrl ? `开源地址：${repoUrl}` : "开源地址：加上当前仓库链接";
+  const footerLabel = context.language === "en" ? "Source" : "开源地址";
+  const footer = repoUrl ? `${footerLabel}：${repoUrl}` : `${footerLabel}：加上当前仓库链接`;
   const common = [
     "写成可直接发布的 X 推文，不要写成 README 摘要、公众号长文或项目说明书。",
     "第一行只写一句钩子，点出仓库能做什么或适合谁。不要寒暄，不要写「今天分享」「最近发现」「GitHub 开源项目」。",
@@ -167,12 +171,12 @@ function githubTweetInstruction(action, context = {}) {
   if (action === "thread") {
     return `任务：把当前 GitHub 材料扩成适合 X 的短线程。第 1 条是钩子，中间各条继续用清单体补要点，最后一条收束并保留开源地址。${common.join("")}`;
   }
-  return `任务：基于当前 GitHub 材料做二次创作，写成一条可发布的 X 推文。${common.join("")}`;
+  return `任务：先从材料里抽出功能、用法和限制，再基于当前仓库材料做二次创作，写成一条可发布的 X 推文。${common.join("")}`;
 }
 
 function githubRepoUrlFromContext(context = {}) {
   const raw = String(context.tweetUrl || context.url || "").trim();
-  return githubOpenSourceUrl(raw) || raw;
+  return sourceHomeUrl(raw, context.sourceKind || "github") || githubOpenSourceUrl(raw) || raw;
 }
 
 function formatContext(context = {}) {
@@ -186,7 +190,7 @@ function formatContext(context = {}) {
     context.sourceKind ? `材料来源：${context.sourceKind}` : "",
     context.url ? `页面 URL：${context.url}` : "",
     context.author ? `作者：${context.author}` : "",
-    context.tweetText ? `${context.sourceKind && context.sourceKind !== "x" ? "当前材料正文" : "当前帖正文"}：\n${context.tweetText}` : "",
+    context.tweetText ? `${context.sourceKind && context.sourceKind !== "x" ? "当前材料正文" : "当前帖正文"}：\n${outlineSourceText(context.tweetText)}` : "",
     replies ? `相关评论：\n${replies}` : "",
     context.selection && context.selection !== context.tweetText ? `用户选中文本：\n${context.selection}` : "",
     context.pageKind ? `页面类型：${context.pageKind}` : "",
