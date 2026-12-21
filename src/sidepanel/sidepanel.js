@@ -837,7 +837,7 @@ function applyTheme(mode) {
 }
 
 function showVersion() {
-  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.13.4";
+  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.13.5";
   if (els.appVersion) els.appVersion.textContent = `v${version}`;
 }
 
@@ -1795,7 +1795,7 @@ async function fillComposer(mode) {
   try {
     const tab = await getPostTab();
     await focusTab(tab.id);
-    const response = await sendToTab(tab.id, {
+    const response = await sendComposerPayload(tab.id, {
       type: "FILL_COMPOSER",
       payload: { text, mode, images },
     });
@@ -1835,7 +1835,7 @@ async function sendDraft(mode) {
   try {
     const tab = await getPostTab();
     await focusTab(tab.id);
-    const response = await sendToTab(tab.id, {
+    const response = await sendComposerPayload(tab.id, {
       type: "SUBMIT_COMPOSER",
       payload: { text, mode, images },
     });
@@ -2317,6 +2317,13 @@ async function draftImagesForPublish() {
     if (!image?.src) continue;
     ready.push({ src: await imageSrcToDataUrl(image.src), alt: image.alt || "" });
   }
+  if (!previewMode) {
+    try {
+      await chrome.storage.session.set({ "xops.pendingImages": ready });
+    } catch {
+      // Older Chrome builds still receive images through the tab message.
+    }
+  }
   return ready;
 }
 
@@ -2408,6 +2415,18 @@ async function getSearchTab() {
     return active;
   }
   throw new Error("还没有搜索结果页。请先搜索，或打开 X 的搜索页。");
+}
+
+async function sendComposerPayload(tabId, message) {
+  try {
+    return await sendToTab(tabId, message);
+  } catch (error) {
+    if (!message?.payload?.images?.length) throw error;
+    return sendToTab(tabId, {
+      ...message,
+      payload: { ...message.payload, images: [] },
+    });
+  }
 }
 
 async function sendToTab(tabId, message) {
@@ -2925,7 +2944,7 @@ async function sendQuote() {
   await fillQuote();
   const tab = await getPostTab();
   const images = await draftImagesForPublish();
-  const response = await sendToTab(tab.id, { type: "SUBMIT_COMPOSER", payload: { text, mode: "post", images } });
+  const response = await sendComposerPayload(tab.id, { type: "SUBMIT_COMPOSER", payload: { text, mode: "post", images } });
   if (!response?.ok) throw new Error(response?.error || "引用发送失败");
   setHint(response.result?.submitted ? "已提交引用。请在 X 页面确认是否发出。" : response.result?.reason || "引用已填入，但还没有发出。", !response.result?.submitted);
 }
@@ -3044,7 +3063,7 @@ async function fillQuote() {
   if (previewMode) return setHint("预览模式不会打开引用框。");
   const tab = await getPostTab();
   await focusTab(tab.id);
-  const response = await sendToTab(tab.id, { type: "OPEN_QUOTE", payload: { text, images } });
+  const response = await sendComposerPayload(tab.id, { type: "OPEN_QUOTE", payload: { text, images } });
   if (!response?.ok) throw new Error(response?.error || "引用失败");
   setHint(
     response.result?.opened

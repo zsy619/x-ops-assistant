@@ -3,7 +3,7 @@
   if (isSameLiveSession()) return;
   teardownPreviousSession();
 
-  const CONTENT_REV = "0.13.4";
+  const CONTENT_REV = "0.13.5";
   const CONTENT_MESSAGE_TYPES = new Set([
     "PING",
     "GET_PAGE_CONTEXT",
@@ -670,7 +670,7 @@ async function fillComposer(text, mode = "post", images = []) {
     };
   }
   fillBox(box, text);
-  const media = mode === "reply" ? { attached: 0 } : await attachComposerImages(box, images);
+  const media = mode === "reply" ? { attached: 0 } : await attachComposerImages(box, await resolvePublishImages(images));
   return {
     filled: true,
     mode,
@@ -680,20 +680,82 @@ async function fillComposer(text, mode = "post", images = []) {
   };
 }
 
+function composerRoot(box) {
+  return box?.closest('[role="dialog"]') || box?.closest('[data-testid="primaryColumn"]') || document;
+}
+
 function findMediaInput(box) {
-  const root = box?.closest('[role="dialog"]') || document;
-  return (
-    root.querySelector('input[data-testid="fileInput"]') ||
-    root.querySelector('input[type="file"][accept*="image"]') ||
-    root.querySelector('input[type="file"]')
-  );
+  const roots = [composerRoot(box), document];
+  for (const root of roots) {
+    const input =
+      root.querySelector('input[data-testid="fileInput"]') ||
+      root.querySelector('input[type="file"][accept*="image"]') ||
+      root.querySelector('input[type="file"]');
+    if (input instanceof HTMLInputElement) return input;
+  }
+  return null;
+}
+
+async function waitForMediaInput(box, timeout = 5000) {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    const input = findMediaInput(box);
+    if (input) return input;
+    await sleep(120);
+  }
+  return findMediaInput(box);
 }
 
 function countComposerMedia(box) {
-  const root = box?.closest('[role="dialog"]') || document;
+  const root = composerRoot(box);
   return root.querySelectorAll(
-    '[data-testid="attachments"] img, [data-testid="tweetPhoto"], [aria-label="Remove media"], [aria-label="删除媒体"], [aria-label*="移除媒体"], [data-testid="removeMedia"]'
+    [
+      '[data-testid="attachments"] img',
+      '[data-testid="attachments"] video',
+      '[data-testid="tweetPhoto"]',
+      'img[src^="blob:"]',
+      '[aria-label="Remove media"]',
+      '[aria-label="删除媒体"]',
+      '[aria-label*="移除媒体"]',
+      '[aria-label*="Edit media"]',
+      '[aria-label*="编辑媒体"]',
+      '[data-testid="removeMedia"]',
+    ].join(", ")
   ).length;
+}
+
+async function resolvePublishImages(images = []) {
+  const direct = (Array.isArray(images) ? images : []).filter((item) => item?.src || typeof item === "string");
+  if (direct.length) return direct.slice(0, 4);
+  try {
+    const stored = await chrome.storage.session.get("xops.pendingImages");
+    const pending = stored?.["xops.pendingImages"];
+    return (Array.isArray(pending) ? pending : []).filter((item) => item?.src || typeof item === "string").slice(0, 4);
+  } catch {
+    return [];
+  }
+}
+
+async function clearPublishImages() {
+  try {
+    await chrome.storage.session.remove("xops.pendingImages");
+  } catch {
+    // session storage may be unavailable in some extension reloads
+  }
+}
+
+async function rasterizeImage(blob) {
+  const bitmap = await createImageBitmap(blob);
+  const canvas = document.createElement("canvas");
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  const context = canvas.getContext("2d");
+  context.drawImage(bitmap, 0, 0);
+  bitmap.close?.();
+  const png = await new Promise((resolve, reject) => {
+    canvas.toBlob((next) => (next ? resolve(next) : reject(new Error("配图转码失败。"))), "image/png");
+  });
+  return png;
 }
 
 async function imageToFile(image, index) {
@@ -701,36 +763,105 @@ async function imageToFile(image, index) {
   if (!src) throw new Error("配图地址是空的。");
   const response = await fetch(src);
   if (!response.ok) throw new Error("配图读取失败。");
-  const blob = await response.blob();
-  const type = blob.type && blob.type.startsWith("image/") ? blob.type : "image/jpeg";
-  const ext = type.includes("png") ? "png" : type.includes("webp") ? "webp" : type.includes("svg") ? "svg" : "jpg";
+  let blob = await response.blob();
+  let type = blob.type && blob.type.startsWith("image/") ? blob.type : "image/jpeg";
+  if (!/image\/(jpeg|png|webp|gif)/i.test(type)) {
+    blob = await rasterizeImage(blob);
+    type = "image/png";
+  }
+  const ext = type.includes("png") ? "png" : type.includes("webp") ? "webp" : type.includes("gif") ? "gif" : "jpg";
   return new File([blob], `xops-recreate-${index + 1}.${ext}`, { type });
+}
+
+function fileTransfer(files) {
+  const transfer = new DataTransfer();
+  files.forEach((file) => transfer.items.add(file));
+  return transfer;
+}
+
+function pasteFilesIntoComposer(box, files) {
+  const transfer = fileTransfer(files);
+  box.focus();
+  let event;
+  try {
+    event = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: transfer });
+  } catch {
+    event = new Event("paste", { bubbles: true, cancelable: true });
+  }
+  if (!event.clipboardData) {
+    Object.defineProperty(event, "clipboardData", { value: transfer });
+  }
+  box.dispatchEvent(event);
+}
+
+function dropFilesIntoComposer(box, files) {
+  const transfer = fileTransfer(files);
+  box.dispatchEvent(new DragEvent("dragenter", { bubbles: true, cancelable: true, dataTransfer: transfer }));
+  box.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: transfer }));
+  box.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer }));
+}
+
+function assignFilesToInput(input, files) {
+  const transfer = fileTransfer(files);
+  input.files = transfer.files;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+async function waitForMediaCount(box, minimum, timeout = 8000) {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    if (countComposerMedia(box) >= minimum) return true;
+    await sleep(150);
+  }
+  return countComposerMedia(box) >= minimum;
 }
 
 async function attachComposerImages(box, images = []) {
   const list = (Array.isArray(images) ? images : []).filter((item) => item?.src || typeof item === "string").slice(0, 4);
   if (!list.length) return { attached: 0 };
-  const input = findMediaInput(box);
-  if (!(input instanceof HTMLInputElement)) {
-    return { attached: 0, reason: "发帖框没有找到图片上传入口。文字已填入，配图请手动添加。" };
-  }
   const before = countComposerMedia(box);
   const files = [];
   for (const [index, image] of list.entries()) files.push(await imageToFile(image, index));
-  const transfer = new DataTransfer();
-  files.forEach((file) => transfer.items.add(file));
-  input.files = transfer.files;
-  input.dispatchEvent(new Event("input", { bubbles: true }));
-  input.dispatchEvent(new Event("change", { bubbles: true }));
-  const start = Date.now();
-  while (Date.now() - start < 8000) {
-    if (countComposerMedia(box) >= before + files.length) return { attached: files.length };
-    await sleep(150);
+  const target = before + files.length;
+
+  pasteFilesIntoComposer(box, files);
+  await waitForMediaCount(box, target, 2500);
+  let attached = Math.max(0, countComposerMedia(box) - before);
+  if (attached >= files.length) {
+    await clearPublishImages();
+    return { attached: files.length };
   }
-  const attached = Math.max(0, countComposerMedia(box) - before);
+
+  const input = attached ? null : await waitForMediaInput(box);
+  if (input) {
+    assignFilesToInput(input, files);
+    await waitForMediaCount(box, target, 4000);
+    attached = Math.max(0, countComposerMedia(box) - before);
+    if (attached >= files.length) {
+      await clearPublishImages();
+      return { attached: files.length };
+    }
+  }
+
+  if (!attached) {
+    dropFilesIntoComposer(composerRoot(box), files);
+    dropFilesIntoComposer(box, files);
+    await waitForMediaCount(box, target, 2500);
+    attached = Math.max(0, countComposerMedia(box) - before);
+  }
+  if (attached >= files.length) {
+    await clearPublishImages();
+    return { attached: files.length };
+  }
+
   return {
     attached,
-    reason: attached ? "" : "配图没有出现在发帖框里。请确认 X 仍打开着发帖弹窗，或手动添加图片。",
+    reason: attached
+      ? ""
+      : input
+        ? "配图没有出现在发帖框里。请确认 X 仍打开着发帖弹窗，或手动添加图片。"
+        : "发帖框没有找到图片上传入口。文字已填入，配图请手动添加。",
   };
 }
 
@@ -999,7 +1130,7 @@ async function handleMessage(message) {
         if (!box) return { opened: false, reason: "没有打开引用撰写框。" };
         const text = String(message.payload?.text || "");
         if (text) fillBox(box, text);
-        const media = await attachComposerImages(box, message.payload?.images || []);
+        const media = await attachComposerImages(box, await resolvePublishImages(message.payload?.images || []));
         return { opened: true, filled: Boolean(text), attached: media.attached || 0, mediaReason: media.reason || "" };
       });
     default:
