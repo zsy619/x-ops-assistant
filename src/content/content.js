@@ -3,7 +3,7 @@
   if (isSameLiveSession()) return;
   teardownPreviousSession();
 
-  const CONTENT_REV = "0.13.5";
+  const CONTENT_REV = "0.15.0";
   const CONTENT_MESSAGE_TYPES = new Set([
     "PING",
     "GET_PAGE_CONTEXT",
@@ -136,6 +136,7 @@ function collectContext() {
     url: location.href,
     pageTitle: document.title,
     pageKind,
+    sourceKind: "x",
     author: tweet.author || articleDoc.author || profile.author || "",
     handle: tweet.handle || articleDoc.handle || profile.handle || "",
     tweetText,

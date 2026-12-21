@@ -9,6 +9,7 @@ import {
   xImageSpec,
 } from "../src/lib/image-prompt.js";
 import { buildMessages } from "../src/lib/prompts.js";
+import { clipSourceText, detectSourceKind, parseGithubUrl, parseRepoUrl } from "../src/lib/source.js";
 import {
   angleGapNotes,
   buildSearchQueryWithOps,
@@ -102,7 +103,15 @@ assert(content.includes("readTweetText"), "content script joins every visible po
 assert(content.includes("readViews"), "content script reads views from the status timestamp row");
 assert(content.includes('data-article-part="body"'), "content script reads current X articles");
 assert(content.includes("collectContextWhenReady"), "refresh waits for post or article text");
-assert(content.includes('CONTENT_REV = "0.13.5"'), "content script reports the reader revision");
+assert(content.includes('CONTENT_REV = "0.15.0"'), "content script reports the reader revision");
+const sourceReader = readFileSync(new URL("../src/content/source-reader.js", import.meta.url), "utf8");
+assert(sourceReader.includes("#js_content"), "source reader reads WeChat article bodies");
+assert(sourceReader.includes("github-file") && sourceReader.includes("/raw/"), "source reader reads GitHub files");
+assert(sourceReader.includes("github-issue") && sourceReader.includes("github-pr"), "source reader reads GitHub issues and pull requests");
+assert(sourceReader.includes("readZhihuPage") && sourceReader.includes("readGenericArticle"), "source reader covers dedicated platforms and generic articles");
+assert(sourceReader.includes("readVideoPage") && sourceReader.includes("没有读到字幕"), "video sources only use visible title, description, and captions");
+assert(sourceReader.includes('CONTENT_REV = "0.15.0"'), "source reader reports the reader revision");
+assert(!sourceReader.includes("innerHTML"), "source reader does not assign innerHTML");
 assert(content.includes("pasteFilesIntoComposer"), "post fill pastes generated images into the composer");
 assert(content.includes("waitForMediaInput"), "post fill waits for the X image upload input");
 assert(content.includes("xops.pendingImages"), "publish images can be recovered from session storage");
@@ -122,9 +131,14 @@ assert(sidepanelHtml.includes("检索 1000 个运营功能点"), "side panel sea
 assert(sidepanel.includes("filterCatalog"), "side panel filters the full catalog");
 assert(sidepanel.includes("xWeightedLength"), "side panel shows weighted length");
 assert(sidepanel.includes("busyOverlay"), "side panel script toggles the generation overlay");
+assert(sidepanel.includes("isContentLocked"), "generation locks page refreshes and tab switches");
+assert(sidepanel.includes("snapshotGenerationContext"), "generation snapshots the current post before writing");
+assert(sidepanel.includes("当前内容已锁定") || sidepanelHtml.includes("当前内容已锁定"), "generation overlay says the current content is locked");
 assert(sidepanel.includes("generateWithModel"), "side panel waits for the model in the panel itself");
 assert(sidepanel.includes("chatCompletion"), "side panel calls the model directly");
-assert(sidepanel.includes("getRefreshTab"), "refresh reads the X tab currently on screen");
+assert(sidepanel.includes("getRefreshTab"), "refresh reads the source tab currently on screen");
+assert(sidepanel.includes("isReadableSourceUrl"), "refresh accepts WeChat and GitHub tabs");
+assert(sidepanel.includes("X_ONLY_BUTTON_IDS"), "X engagement stays disabled on external sources");
 assert(sidepanel.includes("已读取当前页正文"), "refresh confirms that page text was read");
 const sidepanelCss = readFileSync(new URL("../src/sidepanel/sidepanel.css", import.meta.url), "utf8");
 assert(!sidepanelCss.includes("max-height: 42px"), "current post text is no longer clipped to one line");
@@ -132,7 +146,13 @@ assert(sidepanelCss.includes("min-height: 0"), "side panel scroll region can shr
 assert(sidepanelCss.includes("::-webkit-scrollbar"), "side panel shows a visible scrollbar");
 assert(sidepanelCss.includes("overflow-y: scroll"), "side panel keeps the scrollbar visible");
 assert(sidepanelHtml.indexOf('class="scroll"') < sidepanelHtml.indexOf('class="context-strip"'), "current post sits inside the page scroll region");
-assert(manifest.version === "0.13.5", "manifest version matches the reader revision");
+assert(manifest.version === "0.15.0", "manifest version matches the reader revision");
+assert(manifest.host_permissions.includes("https://zhuanlan.zhihu.com/*"), "manifest can read Zhihu articles");
+assert(manifest.host_permissions.includes("https://juejin.cn/*"), "manifest can read Juejin articles");
+assert(manifest.host_permissions.includes("https://arxiv.org/*"), "manifest can read arXiv abstracts");
+assert(manifest.host_permissions.includes("https://mp.weixin.qq.com/*"), "manifest can read WeChat articles");
+assert(manifest.host_permissions.includes("https://github.com/*"), "manifest can read GitHub pages");
+assert(manifest.content_scripts.some((item) => item.js?.includes("src/content/source-reader.js")), "manifest injects the external source reader");
 assert(sidepanelHtml.includes('class="metric-row"'), "side panel shows metrics as chips");
 assert(sidepanelHtml.includes('class="segmented"'), "side panel uses segmented controls");
 assert(sidepanelCss.includes(".busy-progress"), "generation overlay uses a Material progress indicator");
@@ -192,9 +212,10 @@ assert(llm.includes("generateImage"), "model helper can generate images");
 assert(llm.includes("/image_generation"), "MiniMax image generation uses the image endpoint");
 assert(llm.includes("n: count"), "image generation can request multiple images");
 assert(llm.includes("prompt_optimizer: false"), "image generation keeps the authored prompt unchanged");
-assert(llm.includes("spec?.aspectRatio"), "image generation follows the X aspect ratio");
-assert(xImageSpec(1).aspectRatio === "16:9", "single X image uses 16:9");
-assert(xImageSpec(4).aspectRatio === "1:1", "multi-image X posts use square tiles");
+assert(llm.includes("spec?.aspectRatio") && llm.includes("spec.width"), "image generation follows the X pixel size and aspect ratio");
+assert(xImageSpec(1).aspectRatio === "16:9" && xImageSpec(1).width === 1600, "single X image uses 1600x900 16:9");
+assert(xImageSpec(4).aspectRatio === "1:1", "multi-image X posts use square carousel slides");
+assert(xImageSpec(1, { pageKind: "article" }).aspectRatio === "16:9", "article-source images stay inside the post display range");
 const imagePlan = parseImagePlan("总调：quiet lab light\n第1张：chip on a dark bench\n第2张：cable detail\n替代文本：实验台上的芯片", 2);
 assert(imagePlan.shots.length === 2 && imagePlan.alt.includes("芯片"), "image plan parser reads series shots and alt text");
 const composed = composeXImagePrompt({
@@ -207,8 +228,35 @@ const composed = composeXImagePrompt({
   spec: xImageSpec(2),
 });
 assert(composed.includes("No text"), "composed image prompt bans on-image text");
-assert(composed.includes("central 70"), "multi-image prompt keeps the subject centered for X crops");
+assert(composed.includes("central 80"), "multi-image prompt keeps the subject centered for X carousel crops");
 assert(composed.includes("Cursor"), "composed image prompt keeps post anchors");
+assert(!composed.includes("先看评论再决定回什么"), "raw draft wording is not sent to the image model");
+const salaryPrompt = composeXImagePrompt({
+  shot: "A closed payroll folder on a quiet meeting table",
+  series: "same office story world",
+  draft: "RoboParty 内部薪酬流出，JEPA 团队已经准备查账。",
+  context: { tweetText: "孙宇晨团队准备核对股权和薪酬。" },
+  count: 4,
+  index: 0,
+  spec: xImageSpec(4),
+});
+assert(salaryPrompt.includes("closed payroll folder"), "image prompt keeps the factual shot instead of the raw post wording");
+assert(!salaryPrompt.includes("薪酬流出"), "image prompt does not paste the Chinese post into the image model");
+assert(salaryPrompt.includes("unrelated laptop"), "image prompt refuses generic gadget stand-ins");
+assert(visualAnchors("RoboParty 内部薪酬流出").includes("RoboParty"), "image anchors keep product names");
+const idiomPrompt = composeXImagePrompt({
+  shot: "A closed review folder on a robotics workbench",
+  series: "same lab story world",
+  draft: "真等发出来，看看到底谁开香槟、谁吃瓜。",
+  context: { tweetText: "JEPA 团队准备查账。" },
+  count: 1,
+  index: 0,
+  spec: xImageSpec(1),
+});
+assert(!idiomPrompt.includes("香槟") && !idiomPrompt.includes("吃瓜"), "image prompt drops idiom props from the source post");
+assert(idiomPrompt.includes("champagne"), "image prompt forbids literal idiom illustrations");
+assert(buildMessages({ action: "imagePrompt", settings: {}, context: { selection: "薪酬流出" } }).some((item) => item.content.includes("不要默认改成笔记本")), "image prompt instructions reject generic gadget scenes");
+assert(buildMessages({ action: "imagePrompt", settings: {}, context: { selection: "开香槟" } }).some((item) => item.content.includes("不要把成语和口头禅画成实物")), "image prompt instructions reject literal idiom pictures");
 assert(composed.length <= 1500, "composed image prompt stays within the MiniMax limit");
 assert(clipPrompt("x".repeat(1800)).length <= 1500, "long image prompts are clipped to 1500 characters");
 assert(visualAnchors("看 GPT-6.3 和 Cursor").includes("Cursor"), "image anchors keep product names");
@@ -221,6 +269,17 @@ assert(imagePromptMessages[1].content.includes("科技"), "image prompt task ask
 assert(imagePromptMessages[1].content.includes("配图张数：2"), "image prompt task receives the requested image count");
 assert(sidepanel.includes("composeXImagePrompt"), "recreate composes an X-ready image prompt before generation");
 assert(sidepanel.includes("parseImagePlan"), "recreate parses a multi-shot image plan");
+assert(detectSourceKind("https://mp.weixin.qq.com/s/demo") === "wechat", "WeChat article URLs are recognized");
+assert(detectSourceKind("https://github.com/owner/repo") === "github", "GitHub URLs are recognized");
+assert(detectSourceKind("https://zhuanlan.zhihu.com/p/1") === "zhihu", "Zhihu article URLs are recognized");
+assert(detectSourceKind("https://example.com/post") === "web", "ordinary article URLs fall back to the generic reader");
+assert(parseRepoUrl("https://gitlab.com/group/proj/-/blob/main/README.md", "gitlab.com").kind === "file", "GitLab file URLs expose the file path");
+assert(parseGithubUrl("https://github.com/owner/repo/blob/main/src/app.js").kind === "file", "GitHub file URLs expose the file path");
+assert(parseGithubUrl("https://github.com/owner/repo/issues/12").number === "12", "GitHub issue URLs expose the issue number");
+assert(clipSourceText("a".repeat(20), 8).includes("后文已截断"), "long source text is clipped before prompting");
+assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "wechat", tweetText: "文章" } }).some((item) => item.content.includes("保留原文链接")), "WeChat recreate asks for an X rewrite with the source link");
+assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "github", tweetText: "README" } }).some((item) => item.content.includes("讲成可发布的 X 内容")), "GitHub recreate turns source material into an X post");
+assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "zhihu", tweetText: "回答" } }).some((item) => item.content.includes("保留原文链接")), "external recreate keeps the source link");
 const options = readFileSync(new URL("../src/options/options.js", import.meta.url), "utf8");
 assert(!options.includes("innerHTML"), "options page does not assign innerHTML");
 

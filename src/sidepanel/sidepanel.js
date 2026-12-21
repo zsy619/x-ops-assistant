@@ -7,6 +7,7 @@ import {
   xImageSpec,
 } from "../lib/image-prompt.js";
 import { buildMessages } from "../lib/prompts.js";
+import { isReadableSourceUrl, sourceOriginPattern } from "../lib/source.js";
 import { originFromBaseUrl } from "../lib/storage.js";
 import { buildSearchQuery, parseReplyDrafts, parseSearchKeywords, xWeightedLength } from "../lib/drafts.js";
 import { CATALOG_DOMAINS, catalogStats, filterCatalog } from "../lib/catalog.js";
@@ -60,7 +61,21 @@ const VIEW_HINTS = {
 };
 
 
-const PAGE_REQUIRED_HINT = "当前页没有可读正文。请先打开帖子或文章，点刷新读到正文后再操作。";
+const PAGE_REQUIRED_HINT = "当前页没有可读正文。请打开已支持的来源页，或选中文字后点刷新。读不到正文时不会生成。";
+
+const X_ONLY_BUTTON_IDS = [
+  "bookmarkBtn",
+  "genReplyBtn",
+  "likeBtn",
+  "repostBtn",
+  "quoteFillBtn",
+  "quoteSendBtn",
+  "fillReplyBtn",
+  "sendReplyBtn",
+  "openAuthorBtn",
+  "copyProfileBtn",
+  "openRepostSourceBtn",
+];
 
 const PAGE_GATED_BUTTON_IDS = [
   "analyzeBtn",
@@ -337,7 +352,12 @@ const els = {
 
 let currentContext = null;
 let busy = false;
+let busyDepth = 0;
+let contentFrozen = false;
+let lockedGenerationContext = null;
+let lockedPostTabId = null;
 let postTabId = null;
+let sourceTabId = null;
 let searchTabId = null;
 let confirmResolver = null;
 let aiKeywords = [];
@@ -406,6 +426,7 @@ async function init() {
   chrome.runtime.onMessage.addListener((message, sender) => {
     if (sender?.id && sender.id !== chrome.runtime.id) return;
     if (message?.type !== "PAGE_CONTEXT_UPDATED") return;
+    if (isContentLocked()) return;
     const tabId = sender.tab?.id;
     const payload = message.payload || {};
     if (payload.pageKind === "search" && tabId) {
@@ -418,16 +439,27 @@ async function init() {
       updateBackToPost();
       if (postTabId && tabId !== postTabId) return;
     }
+    if (payload.sourceKind && payload.sourceKind !== "x") {
+      if (sourceTabId && tabId && tabId !== sourceTabId) return;
+      if (tabId) sourceTabId = tabId;
+      if (!payload.tweetText && currentContext?.tweetText && samePageContext(payload, currentContext)) return;
+      applyContext(payload);
+      return;
+    }
+    if (currentContext?.sourceKind && currentContext.sourceKind !== "x" && tabId && tabId !== sourceTabId) return;
     if (postTabId && tabId && tabId !== postTabId && payload.pageKind !== "status" && payload.pageKind !== "article") return;
     if (tabId && (payload.pageKind === "status" || payload.pageKind === "article" || !postTabId)) postTabId = tabId;
+    if (tabId) sourceTabId = tabId;
     if (!payload.tweetText && currentContext?.tweetText && samePageContext(payload, currentContext)) return;
     applyContext(payload);
   });
   chrome.tabs.onActivated.addListener(() => {
+    if (isContentLocked()) return;
     refreshContext().catch(() => {});
   });
   chrome.tabs.onUpdated.addListener((tabId, info) => {
-    if (info.status === "complete" && (tabId === postTabId || tabId === searchTabId)) {
+    if (isContentLocked()) return;
+    if (info.status === "complete" && (tabId === postTabId || tabId === sourceTabId || tabId === searchTabId)) {
       refreshContext().catch(() => {});
     }
   });
@@ -485,12 +517,13 @@ function bindEvents() {
 
 function bindWorkspace() {
   els.refreshContext.addEventListener("click", () => {
+    if (isContentLocked()) return;
     if (previewMode) {
       applyContext(PREVIEW_CONTEXT);
       setHint("已刷新当前帖。");
       return;
     }
-    runSafe(refreshContext);
+    runSafe(() => refreshContext({ interactive: true }));
   });
   els.backToPost.addEventListener("click", () => runSafe(backToPost));
   els.contextBody.addEventListener("click", () => {
@@ -667,8 +700,9 @@ function bindWorkspace() {
     }
     if (event.key.toLowerCase() === "r") {
       event.preventDefault();
+      if (isContentLocked()) return;
       if (previewMode) applyContext(PREVIEW_CONTEXT);
-      else runSafe(refreshContext);
+      else runSafe(() => refreshContext({ interactive: true }));
     }
     if (event.key.toLowerCase() === "c" && document.activeElement === els.output) {
       runSafe(copyOutput);
@@ -837,7 +871,7 @@ function applyTheme(mode) {
 }
 
 function showVersion() {
-  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.13.5";
+  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.15.0";
   if (els.appVersion) els.appVersion.textContent = `v${version}`;
 }
 
@@ -1029,7 +1063,7 @@ function setSettingsStatus(text, isError = false) {
 function friendlyPageError(error) {
   const message = error?.message || String(error || "");
   if (/Receiving end does not exist|Could not establish connection/i.test(message)) {
-    return "当前页还没接到插件。已尝试重新接入；若仍失败，请刷新 x.com 后再点「刷新」。";
+    return "当前页还没接到插件。已尝试重新接入；若仍失败，请刷新该页面后再点「刷新」。";
   }
   return message || "还没有读到页面内容。";
 }
@@ -1100,23 +1134,29 @@ async function persistWritingPrefs() {
   await send("SAVE_SETTINGS", payload);
 }
 
-async function refreshContext() {
+async function refreshContext(options = {}) {
+  if (isContentLocked()) return;
   try {
     const tab = await getRefreshTab();
-    if (!tab?.id) throw new Error("没有找到 x.com 标签页。请先打开帖子详情。");
+    if (isContentLocked()) return;
+    if (!tab?.id) throw new Error("没有找到可读取的标签页。请先打开 X、公众号、GitHub 或其他来源页。");
+    await ensureSourceAccess(tab, options.interactive);
     const response = await sendToTab(tab.id, { type: "GET_PAGE_CONTEXT" });
+    if (isContentLocked()) return;
     if (!response?.ok) throw new Error(response?.error || "当前页还不能读取。");
     const result = normalizePageContext(response.result || {});
-    if ((result.pageKind === "status" || result.pageKind === "article") && !result.tweetText) {
-      throw new Error("当前页正文还没读到。请等帖子加载完，再点刷新。");
+    if ((result.pageKind === "status" || result.pageKind === "article" || (result.sourceKind && result.sourceKind !== "x")) && !result.tweetText) {
+      throw new Error(result.readError || "当前页正文还没读到。请等页面加载完，再点刷新。");
     }
-    if (result.pageKind === "status" || result.pageKind === "article") postTabId = tab.id;
+    sourceTabId = tab.id;
+    if (result.pageKind === "status" || result.pageKind === "article" || result.sourceKind === "x") postTabId = tab.id;
     applyContext(result);
     els.contextBody.classList.add("expanded");
     setHint(result.tweetText ? "已读取当前页正文。" : "已读取当前页。");
     await refreshSearchIfNeeded();
     updateBackToPost();
   } catch (error) {
+    if (isContentLocked()) return;
     applyContext({
       url: "",
       author: "",
@@ -1127,7 +1167,7 @@ async function refreshContext() {
       searchResults: [],
       metrics: {},
     });
-    els.contextMeta.textContent = "请先打开 x.com 上的帖子或页面，再点刷新。";
+    els.contextMeta.textContent = "请先打开可读取的来源页，再点刷新。";
     els.contextBody.textContent = friendlyPageError(error);
     setHint(friendlyPageError(error), true);
   }
@@ -1151,6 +1191,7 @@ async function refreshSearchIfNeeded() {
 function pageBodyText(context = currentContext) {
   const tweetText = String(context?.tweetText || "").trim();
   if (tweetText) return tweetText;
+  if (context?.sourceKind && context.sourceKind !== "x") return String(context?.pageText || "").trim();
   if (["status", "article"].includes(context?.pageKind)) return String(context?.pageText || "").trim();
   return String(context?.selection || "").trim();
 }
@@ -1173,6 +1214,7 @@ function normalizePageContext(context = {}) {
 
 async function ensurePageContent() {
   if (hasPageContent()) return true;
+  if (isContentLocked()) return false;
   if (!previewMode) await refreshContext();
   if (hasPageContent()) return true;
   setHint(PAGE_REQUIRED_HINT, true);
@@ -1198,9 +1240,20 @@ function syncPageActionState() {
   [els.fillReplyBtn, els.fillPostBtn, els.sendReplyBtn, els.sendPostBtn, els.regenImageBtn].forEach((button) => {
     if (button) button.disabled = !ready || !draftReady;
   });
+  if (!isXSource(currentContext)) {
+    X_ONLY_BUTTON_IDS.forEach((id) => {
+      const button = document.getElementById(id);
+      if (button) button.disabled = true;
+    });
+  }
+}
+
+function isXSource(context = currentContext) {
+  return !context?.sourceKind || context.sourceKind === "x";
 }
 
 function applyContext(context) {
+  if (isContentLocked()) return;
   currentContext = normalizePageContext(context || {});
   renderContext(currentContext);
   syncPageActionState();
@@ -1244,9 +1297,11 @@ function renderContext(context) {
   if (els.repostBtn) els.repostBtn.textContent = context.reposted ? "已转发" : "转发";
   const snap = engagementSnapshot(context.metrics || {});
   if (els.engageMeta) {
-    els.engageMeta.textContent = pageBodyText(context)
-      ? `互动 ${snap.interactions} · 互动率 ${snap.rateLabel} · 收藏率 ${snap.bookmarkRateLabel} · 回复 ${shareLabel(snap.replies, snap.interactions)} · 转发 ${shareLabel(snap.reposts, snap.interactions)} · 喜欢 ${shareLabel(snap.likes, snap.interactions)}${context.mediaCount ? ` · 媒体 ${context.mediaCount}` : ""}${context.mediaKinds?.includes("gif") ? " · GIF" : ""}${context.cardTitle ? ` · 卡片 ${context.cardTitle}` : ""}`
-      : "";
+    els.engageMeta.textContent = !isXSource(context)
+      ? `${PAGE_KIND_LABEL[context.pageKind] || "外部材料"} · 可改写成 X 草稿，不会写回原页面`
+      : pageBodyText(context)
+        ? `互动 ${snap.interactions} · 互动率 ${snap.rateLabel} · 收藏率 ${snap.bookmarkRateLabel} · 回复 ${shareLabel(snap.replies, snap.interactions)} · 转发 ${shareLabel(snap.reposts, snap.interactions)} · 喜欢 ${shareLabel(snap.likes, snap.interactions)}${context.mediaCount ? ` · 媒体 ${context.mediaCount}` : ""}${context.mediaKinds?.includes("gif") ? " · GIF" : ""}${context.cardTitle ? ` · 卡片 ${context.cardTitle}` : ""}`
+        : "";
   }
   if (els.watchMeta) {
     const diff = watchDiff(lastWatch, context);
@@ -1256,7 +1311,7 @@ function renderContext(context) {
   }
   const emptyHint =
     context.pageKind === "home" || context.pageKind === "page"
-      ? "当前不在帖子或文章页。请打开一条帖子或文章，或把鼠标停在要处理的帖子上后再刷新。"
+      ? "当前不在可改写的材料页。请打开 X 帖子、公众号文章，或 GitHub 的 README、文件、Issue、PR 后再刷新。"
       : PAGE_REQUIRED_HINT;
   const body = [
     context.selection ? `选中文本：\n${context.selection}` : "",
@@ -1465,30 +1520,41 @@ function renderSearchResults(items) {
 }
 
 async function generate(action) {
-  if (busy) return;
+  if (isContentLocked()) return;
   if (!(await ensurePageContent())) return;
+  if (action === "reply" && !isXSource()) {
+    setHint("评论草稿只针对 X 帖子。公众号和 GitHub 材料请用改写、分析或二创。", true);
+    return;
+  }
+  freezeGenerationContent();
   if (previewMode) {
-    setBusy(true, `正在${ACTION_LABELS[action] || "生成"}…`);
+    beginGenerationLock(`正在${ACTION_LABELS[action] || "生成"}…`);
     await new Promise((resolve) => setTimeout(resolve, 1100));
     applyPreviewGenerate(action);
-    setBusy(false);
+    endGenerationLock();
     return;
   }
   rememberDraft();
   if (els.output.value.trim() && ["analyze", "rewrite", "recreate", "post", "quote", "translate", "brand", "variants"].includes(action)) {
     const ok = await confirmAction("覆盖当前草稿？", "草稿区已有内容。继续生成会替换现有草稿。");
-    if (!ok) return;
+    if (!ok) {
+      thawGenerationContent();
+      return;
+    }
   }
   const busyLabel = `正在${ACTION_LABELS[action] || "生成"}…`;
-  setBusy(true, busyLabel);
+  beginGenerationLock(busyLabel);
   els.modelMeta.textContent = busyLabel;
   try {
     await persistWritingPrefs();
-    if (!(await ensurePageContent())) return;
+    if (!hasPageContent(activeGenerationContext())) {
+      setHint(PAGE_REQUIRED_HINT, true);
+      return;
+    }
     const result = await generateWithModel({
       action,
       context: buildGenerationContext(action),
-      instruction: els.instruction.value.trim(),
+      instruction: lockedGenerationContext?.instruction || els.instruction.value.trim(),
     });
     if (action === "keywords") {
       const words = parseSearchKeywords(result.text);
@@ -1519,7 +1585,7 @@ async function generate(action) {
       }
     }
     await rememberDraftHistory(action, els.output.value || result.text);
-    await logOp(ACTION_LABELS[action] || action, currentContext?.tweetUrl || "");
+    await logOp(ACTION_LABELS[action] || action, activeGenerationContext()?.tweetUrl || "");
     els.modelMeta.textContent = result.model || "";
     if (!(action === "recreate" && els.hint.dataset.locked === "1" && /配图失败/.test(els.hint.textContent || ""))) {
       setHint(
@@ -1540,7 +1606,7 @@ async function generate(action) {
     if (action === "keywords") renderKeywords(aiKeywords);
     setHint(error.message || String(error), true);
   } finally {
-    setBusy(false);
+    endGenerationLock();
   }
 }
 
@@ -1615,9 +1681,90 @@ function selectReplyDraft(drafts, index) {
   });
 }
 
+function snapshotGenerationContext() {
+  lockedGenerationContext = {
+    ...(currentContext || {}),
+    instruction: els.instruction?.value.trim() || "",
+    language: els.language?.value || "",
+    tone: els.tone?.value || "",
+    draft: els.output?.value.trim() || "",
+  };
+  return lockedGenerationContext;
+}
+
+function isContentLocked() {
+  return busyDepth > 0 || contentFrozen;
+}
+
+function freezeGenerationContent() {
+  if (contentFrozen) return snapshotGenerationContext();
+  snapshotGenerationContext();
+  lockedPostTabId = sourceTabId || postTabId;
+  contentFrozen = true;
+  return lockedGenerationContext;
+}
+
+function thawGenerationContent() {
+  contentFrozen = false;
+  lockedGenerationContext = null;
+  lockedPostTabId = null;
+}
+
+function setFormLocked(locked) {
+  document.body.dataset.contentLocked = locked ? "1" : "0";
+  if (els.output) els.output.readOnly = locked;
+  if (els.instruction) els.instruction.readOnly = locked;
+  if (els.language) els.language.disabled = locked;
+  if (els.tone) els.tone.disabled = locked;
+}
+
+function setGenerationBusyLabel(label) {
+  if (label && els.busyTitle) els.busyTitle.textContent = label;
+}
+
+function applyBusyChrome(label) {
+  const active = busyDepth > 0;
+  busy = active;
+  const keep = new Set(["openOptions", "closeSettings", "llmStatus", "confirmCancel", "confirmOk"]);
+  document.querySelectorAll("button").forEach((button) => {
+    if (keep.has(button.id) || button.dataset.tab || button.dataset.themeChoice) return;
+    button.disabled = active;
+  });
+  if (els.refreshContext) els.refreshContext.disabled = active;
+  if (els.backToPost) els.backToPost.disabled = active;
+  document.body.dataset.busy = active ? "1" : "0";
+  if (els.busyOverlay) els.busyOverlay.hidden = !active;
+  if (active && label) setGenerationBusyLabel(label);
+}
+
+function beginGenerationLock(label) {
+  busyDepth += 1;
+  if (!lockedPostTabId) lockedPostTabId = sourceTabId || postTabId;
+  setFormLocked(true);
+  applyBusyChrome(label);
+}
+
+function endGenerationLock() {
+  if (busyDepth <= 0) return;
+  busyDepth -= 1;
+  if (busyDepth === 0) {
+    thawGenerationContent();
+    setFormLocked(false);
+    applyBusyChrome();
+    updateCharCount();
+    syncPageActionState();
+  } else {
+    applyBusyChrome();
+  }
+}
+
+function activeGenerationContext() {
+  return lockedGenerationContext || currentContext || {};
+}
+
 function buildGenerationContext(action) {
-  const context = { ...(currentContext || {}) };
-  const draft = els.output.value.trim();
+  const context = { ...activeGenerationContext() };
+  const draft = String(context.draft || els.output.value.trim());
   if ((action === "rewrite" || action === "shorten" || action === "check") && draft) {
     context.selection = draft;
   }
@@ -2016,6 +2163,10 @@ async function openUrl(url) {
 }
 
 async function backToPost() {
+  if (isContentLocked()) {
+    setHint("生成中无法切换页面，当前内容已锁定。", true);
+    return;
+  }
   if (previewMode) {
     setHint("预览模式没有可返回的帖子页。");
     return;
@@ -2100,10 +2251,11 @@ async function generateDraftImage(draft) {
     setHint("预览模式已放入示意配图。");
     return;
   }
-  setBusy(true, "正在写配图提示词…");
+  if (!isContentLocked()) freezeGenerationContent();
+  beginGenerationLock("正在写配图提示词…");
   try {
     const settings = await send("GET_SETTINGS");
-    const spec = xImageSpec(count);
+    const spec = xImageSpec(count, activeGenerationContext());
     const promptResult = await generateWithModel({
       action: "imagePrompt",
       context: {
@@ -2129,12 +2281,12 @@ async function generateDraftImage(draft) {
     const images = [];
     const prompts = [];
     for (let index = 0; index < count; index += 1) {
-      setBusy(true, `正在生成第 ${index + 1}/${count} 张配图…`);
+      setGenerationBusyLabel(`正在生成第 ${index + 1}/${count} 张配图…`);
       const prompt = composeXImagePrompt({
         shot: plan.shots[index],
         series: plan.series,
         draft: text,
-        context: currentContext || {},
+        context: activeGenerationContext(),
         count,
         index,
         spec,
@@ -2151,9 +2303,9 @@ async function generateDraftImage(draft) {
       alt,
       prompt: prompts[0] || promptResult.text.trim(),
     });
-    setHint(`已生成 ${images.length} 张科技向配图，规格按 ${spec.aspectRatio} 适配 X。填入或发送时会插入发帖框。`);
+    setHint(`已按当前正文生成 ${images.length} 张配图，规格按 ${spec.aspectRatio} 适配 X。填入或发送时会插入发帖框。`);
   } finally {
-    setBusy(false);
+    endGenerationLock();
   }
 }
 
@@ -2255,7 +2407,7 @@ function syncImageCountLabel() {
 function previewDraftImages(text) {
   const label = String(text || "二创配图").slice(0, 18).replace(/[<>&]/g, "");
   const count = selectedImageCount();
-  const spec = xImageSpec(count);
+  const spec = xImageSpec(count, currentContext || {});
   const colors = ["#d3e3fd", "#c2e7ff", "#e1e3e1", "#f0f4f9"];
   return {
     alt: `二创配图示意：${label}`,
@@ -2365,15 +2517,44 @@ async function getActiveXTab() {
 }
 
 async function getRefreshTab() {
-  const active = await getActiveXTab();
-  if (active?.id && isXUrl(active.url)) {
-    postTabId = active.id;
+  if (isContentLocked()) {
+    const pinned = lockedPostTabId || postTabId;
+    if (pinned) {
+      try {
+        const tab = await chrome.tabs.get(pinned);
+        if (isReadableSourceUrl(tab.url)) return tab;
+      } catch {
+        lockedPostTabId = null;
+      }
+    }
+    throw new Error("生成中已锁定当前材料，切换标签不会刷新侧栏内容。");
+  }
+  const active = await getActiveSourceTab();
+  if (active?.id && isReadableSourceUrl(active.url)) {
+    sourceTabId = active.id;
+    if (isXUrl(active.url)) postTabId = active.id;
     return active;
   }
   return getPostTab();
 }
 
+async function getActiveSourceTab() {
+  const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  if (active?.id && isReadableSourceUrl(active.url)) return active;
+  const activeTabs = await chrome.tabs.query({ active: true });
+  const readable = activeTabs.find((tab) => tab?.id && isReadableSourceUrl(tab.url));
+  return readable || null;
+}
+
 async function getPostTab() {
+  if (isContentLocked() && lockedPostTabId) {
+    try {
+      const tab = await chrome.tabs.get(lockedPostTabId);
+      if (isXUrl(tab.url)) return tab;
+    } catch {
+      lockedPostTabId = null;
+    }
+  }
   const active = await getActiveXTab();
   if (active?.id && isXUrl(active.url) && /\/(?:status|article)\//.test(active.url || "")) {
     postTabId = active.id;
@@ -2429,8 +2610,21 @@ async function sendComposerPayload(tabId, message) {
   }
 }
 
+async function ensureSourceAccess(tab, interactive = false) {
+  if (!tab?.url || isXUrl(tab.url)) return;
+  const origin = sourceOriginPattern(tab.url);
+  if (!origin) throw new Error("当前页不能读取。");
+  const granted = await chrome.permissions.contains({ origins: [origin] });
+  if (granted) return;
+  if (!interactive) throw new Error("这个网站还没授权。请点「刷新」并允许访问后再读取。");
+  const allowed = await chrome.permissions.request({ origins: [origin] });
+  if (!allowed) throw new Error("需要授权后才能读取这个网站。请再点一次刷新并允许访问。");
+}
+
 async function sendToTab(tabId, message) {
   const expectedRev = chrome.runtime.getManifest().version;
+  const tab = await chrome.tabs.get(tabId);
+  const file = isXUrl(tab.url) ? "src/content/content.js" : "src/content/source-reader.js";
   const deliver = async () => {
     try {
       return await chrome.tabs.sendMessage(tabId, message);
@@ -2439,7 +2633,7 @@ async function sendToTab(tabId, message) {
       if (!/Receiving end does not exist|Could not establish connection/i.test(text)) throw error;
       await chrome.scripting.executeScript({
         target: { tabId },
-        files: ["src/content/content.js"],
+        files: [file],
       });
       return chrome.tabs.sendMessage(tabId, message);
     }
@@ -2449,7 +2643,7 @@ async function sendToTab(tabId, message) {
   if (stale) {
     await chrome.scripting.executeScript({
       target: { tabId },
-      files: ["src/content/content.js"],
+      files: [file],
     });
     response = await chrome.tabs.sendMessage(tabId, message);
   }
@@ -2496,22 +2690,6 @@ function updateCharCount() {
     if (button) button.disabled = empty || busy;
   });
   syncPageActionState();
-}
-
-function setBusy(next, label) {
-  busy = next;
-  const keep = new Set(["openOptions", "closeSettings", "llmStatus", "refreshContext", "backToPost", "confirmCancel", "confirmOk"]);
-  document.querySelectorAll("button").forEach((button) => {
-    if (keep.has(button.id) || button.dataset.tab || button.dataset.themeChoice) return;
-    button.disabled = next;
-  });
-  document.body.dataset.busy = next ? "1" : "0";
-  if (els.busyOverlay) els.busyOverlay.hidden = !next;
-  if (next && label && els.busyTitle) els.busyTitle.textContent = label;
-  if (!next) {
-    updateCharCount();
-    syncPageActionState();
-  }
 }
 
 function setStatus(text, kind) {
@@ -3303,7 +3481,7 @@ const COMMANDS = [
   ["连发间隔", () => runSafe(showPostingInterval)],
   ["本地检查", runLocalCheck],
   ["观察基线", () => runSafe(showBaseline)],
-  ["刷新当前帖", () => (previewMode ? applyContext(PREVIEW_CONTEXT) : runSafe(refreshContext))],
+  ["刷新当前帖", () => (previewMode ? applyContext(PREVIEW_CONTEXT) : runSafe(() => refreshContext({ interactive: true })))],
   ["搜索同类帖", () => runSafe(searchSimilar)],
   ["打开设置", () => runSafe(openSettingsDialog)],
 ];

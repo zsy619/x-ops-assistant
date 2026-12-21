@@ -52,7 +52,9 @@ async function generateMiniMaxImage(settings, baseUrl, prompt, count, spec) {
     body: JSON.stringify({
       model: "image-01",
       prompt: prompt.slice(0, 1500),
-      aspect_ratio: spec?.aspectRatio || "16:9",
+      ...(spec?.width && spec?.height
+        ? { width: spec.width, height: spec.height }
+        : { aspect_ratio: spec?.aspectRatio || "16:9" }),
       response_format: "base64",
       n: count,
       prompt_optimizer: false,

@@ -1,49 +1,76 @@
 export const X_IMAGE_PROMPT_LIMIT = 1500;
 
-const TECH_AESTHETIC = [
-  "Editorial technology photograph, precise and calm.",
-  "One dominant subject, clear focal point, generous negative space.",
-  "Real materials such as glass, brushed metal, silicon, matte polymer, paper, or a working desk.",
-  "Controlled lighting with a soft key light, subtle rim light, and natural contrast.",
-  "Restrained palette of graphite, cool white, and one signal-blue accent.",
-  "Sharp but natural detail, readable silhouette even as a small timeline thumbnail.",
-].join(" ");
+const TECH_AESTHETIC =
+  "Calm editorial photo, one factual subject, real materials, soft key light, graphite and cool white, readable at phone size.";
 
-const IMAGE_EXCLUSIONS = [
-  "No text, letters, numbers, captions, logos, watermarks, QR codes, UI screenshots, or labeled charts.",
-  "No cyberpunk neon city, glowing brain, robot handshake, matrix rain, or generic stock handshake unless the post is literally about that.",
-  "Do not invent product interfaces, fake papers, or unreadable screens.",
-  "Do not depict a real person's face.",
-].join(" ");
+const IMAGE_EXCLUSIONS =
+  "No text, letters, numbers, logos, watermarks, UI, charts, neon city, glowing brain, robot handshake, fake screens, or real faces.";
+
+const IDIOM_GUARD =
+  "Show the factual event only. Do not draw idiom props such as champagne, popcorn, gossip crowds, or face-slapping.";
 
 const SHOT_VARIATIONS = [
-  "wide establishing view of the same technological scene",
-  "closer detail of the main technological object",
+  "wide establishing view of the same story scene",
+  "closer detail of the main object from this post",
   "working context around the same subject from a different camera angle",
   "supporting artifact from the same story, quieter composition",
 ];
 
-export function xImageSpec(count = 1) {
+const GENERIC_TECH_FALLBACK =
+  "Do not swap in an unrelated laptop, phone, chip, server rack, elevator, metal door, or empty lab.";
+
+const IDIOM_PATTERNS = [
+  /开香槟/g,
+  /吃瓜/g,
+  /打脸/g,
+  /翻车/g,
+  /画饼/g,
+  /割韭菜/g,
+  /躺平/g,
+  /内卷/g,
+  /破防/g,
+  /真香/g,
+  /爷青回/g,
+  /遥遥领先/g,
+];
+
+export function xImageSpec(count = 1, context = {}) {
   const total = Math.min(4, Math.max(1, Number(count) || 1));
+  const articleSource = context?.pageKind === "article";
   if (total === 1) {
     return {
       count: 1,
+      role: articleSource ? "article-source-post" : "post-single",
       aspectRatio: "16:9",
-      width: 1536,
-      height: 864,
+      width: 1600,
+      height: 900,
       openAiSize: "1792x1024",
-      label: "单图 16:9，落在 X 单图完整展示的 2:1 到 3:4 区间",
-      crop: "A single X image is shown in full when the ratio stays between 2:1 and 3:4. Keep the subject inside the central 80 percent.",
+      label: articleSource
+        ? "文章来源仍按帖子单图 1600×900 / 16:9 输出，落在 X 单图完整展示的 2:1 到 3:4 区间"
+        : "单图 1600×900 / 16:9，落在 X 单图完整展示的 2:1 到 3:4 区间",
+      crop: "Single X photo, 16:9, shown in full between 2:1 and 3:4. Keep the subject in the central 80 percent.",
     };
   }
   return {
     count: total,
+    role: "post-carousel",
     aspectRatio: "1:1",
     width: 1280,
     height: 1280,
     openAiSize: "1024x1024",
-    label: `${total} 图宫格，X 会裁切预览，主体必须居中`,
-    crop: "X crops each tile in a multi-image grid toward a square. Keep the subject in the central 70 percent.",
+    label: `${total} 图横滑轮播，单张用 1:1，主体必须居中`,
+    crop: "X carousel, not a grid. Keep the subject in the central 80 percent.",
+  };
+}
+
+export function articleCoverSpec() {
+  return {
+    role: "article-cover",
+    aspectRatio: "5:2",
+    width: 1600,
+    height: 640,
+    label: "X 文章封面按社区通行的 5:2，1600×640；官方未公布固定像素",
+    crop: "Article covers are a wide 5:2 band. Keep the subject in the central 70 percent of the width and avoid the bottom-left badge zone. No text on the image.",
   };
 }
 
@@ -54,6 +81,12 @@ export function sanitizeImagePrompt(text) {
     .replace(/["“”]/g, "")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+export function stripIdioms(text) {
+  let value = String(text || "");
+  for (const pattern of IDIOM_PATTERNS) value = value.replace(pattern, " ");
+  return value.replace(/\s+/g, " ").trim();
 }
 
 export function parseImagePlan(raw, count = 1) {
@@ -87,7 +120,7 @@ export function parseImagePlan(raw, count = 1) {
 }
 
 export function visualAnchors(draft = "", context = {}) {
-  const source = `${draft}\n${context.tweetText || ""}\n${context.pageTitle || ""}`;
+  const source = stripIdioms(`${draft}\n${context.tweetText || ""}\n${context.pageTitle || ""}`);
   const latin = [...source.matchAll(/\b[A-Za-z][A-Za-z0-9.+#-]{1,32}\b/g)].map((item) => item[0]);
   const unique = [];
   for (const item of latin) {
@@ -98,16 +131,25 @@ export function visualAnchors(draft = "", context = {}) {
   return unique;
 }
 
+export function semanticBrief(draft = "", context = {}) {
+  const draftText = stripIdioms(String(draft || "").replace(/\s+/g, " ").trim());
+  const postText = stripIdioms(String(context.tweetText || "").replace(/\s+/g, " ").trim());
+  const brief = [draftText, postText && postText !== draftText ? postText : ""].filter(Boolean).join(" | ");
+  return brief.slice(0, 220);
+}
+
 export function composeXImagePrompt({ shot, series, draft, context, count, index, spec }) {
-  const frame = spec || xImageSpec(count);
+  const frame = spec || xImageSpec(count, context);
   const anchors = visualAnchors(draft, context);
   const parts = [
     sanitizeImagePrompt(shot),
+    `Image ${Number(index) + 1}/${frame.count}. ${frame.crop} ${frame.width}x${frame.height}.`,
+    IDIOM_GUARD,
+    GENERIC_TECH_FALLBACK,
+    IMAGE_EXCLUSIONS,
     sanitizeImagePrompt(series) || defaultSeries(),
     TECH_AESTHETIC,
-    `Image ${Number(index) + 1} of ${frame.count} for an X post. ${frame.crop} Aspect ratio ${frame.aspectRatio}.`,
-    anchors.length ? `Stay faithful to these post anchors: ${anchors.join(", ")}.` : "",
-    IMAGE_EXCLUSIONS,
+    anchors.length ? `Unlabeled named context: ${anchors.join(", ")}.` : "",
   ].filter(Boolean);
   return clipPrompt(parts.join(" "));
 }
@@ -115,18 +157,19 @@ export function composeXImagePrompt({ shot, series, draft, context, count, index
 export function clipPrompt(text, limit = X_IMAGE_PROMPT_LIMIT) {
   const value = sanitizeImagePrompt(text);
   if (value.length <= limit) return value;
-  const suffix = ` ${IMAGE_EXCLUSIONS}`;
+  const suffix = ` ${IDIOM_GUARD} ${GENERIC_TECH_FALLBACK} ${IMAGE_EXCLUSIONS}`;
   const budget = Math.max(240, limit - suffix.length);
-  return `${value.slice(0, budget).trim()}${suffix}`.slice(0, limit);
+  const head = value.slice(0, budget).replace(/[A-Za-z0-9\u4e00-\u9fff]+$/, "").trim();
+  return `${head || value.slice(0, budget).trim()}${suffix}`.slice(0, limit);
 }
 
 export function fallbackImageAlt(draft, count = 1) {
-  const brief = String(draft || "科技主题配图").replace(/\s+/g, " ").slice(0, 36);
-  return Number(count) > 1 ? `一组科技主题配图，对应：${brief}` : `科技主题配图，对应：${brief}`;
+  const brief = stripIdioms(String(draft || "当前帖配图")).replace(/\s+/g, " ").slice(0, 36);
+  return Number(count) > 1 ? `一组对应正文事实的配图：${brief}` : `对应正文事实的配图：${brief}`;
 }
 
 function defaultSeries() {
-  return "Shared technology editorial look: quiet lab or product-workbench atmosphere, consistent lighting and color across the set.";
+  return "Same lighting, color, and factual story world across the set.";
 }
 
 function varyShot(base, index) {
