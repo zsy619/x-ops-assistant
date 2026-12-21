@@ -3,7 +3,7 @@
   if (isSameLiveSession()) return;
   teardownPreviousSession();
 
-  const CONTENT_REV = "0.15.0";
+  const CONTENT_REV = "0.15.1";
   const CONTENT_MESSAGE_TYPES = new Set([
     "PING",
     "GET_PAGE_CONTEXT",
@@ -270,6 +270,10 @@ function textBlocks(root) {
   };
   const classic = [...root.querySelectorAll('[data-testid="tweetText"]')].filter(owns);
   if (classic.length) return classic;
+  const dataText = [...root.querySelectorAll('span[data-text="true"]')].filter(
+    (node) => owns(node) && !node.querySelector('span[data-text="true"]')
+  );
+  if (dataText.length) return dataText;
   return [...root.querySelectorAll("div[lang]")].filter((node) => owns(node) && !node.parentElement?.closest("div[lang]"));
 }
 
@@ -296,7 +300,7 @@ function fallbackTweetText(article) {
   const start = handleIndex >= 0 ? handleIndex + 1 : 0;
   const body = [];
   for (const line of lines.slice(start)) {
-    if (/^(Show translation|翻译帖子|显示翻译)$/i.test(line)) continue;
+    if (/^(Show translation|翻译帖子|显示翻译|Show more|显示更多)$/i.test(line)) continue;
     if (/^\d{1,2}:\d{2}/.test(line) || (/(Views|查看)/i.test(line) && /\d/.test(line))) break;
     if (/^(Reply|Repost|Like|Bookmark|Share|回复|转发|喜欢|收藏|分享)$/i.test(line)) break;
     body.push(line);
@@ -403,7 +407,7 @@ function readArticleFallbackText() {
   const lines = raw
     .split("\n")
     .map((line) => line.trim())
-    .filter((line) => line && !/^(文章|Get Comments|搜索|Search)$/i.test(line));
+    .filter((line) => line && !/^(文章|Get Comments|搜索|Search|Show more|显示更多)$/i.test(line));
   return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
@@ -609,6 +613,7 @@ function composerMode(box) {
   ].join(" ");
   if (/发布你的回复|回复给|Post your reply|Tweet your reply|Replying to/.test(blob)) return "reply";
   if (dialog) return "post";
+  if (detectPageKind() === "compose") return "post";
   if (["status", "article", "notifications"].includes(detectPageKind())) return "reply";
   if (/有什么新鲜事|发生什么新鲜事|What.?s happening/i.test(blob)) return "post";
   return "";

@@ -173,13 +173,13 @@ async function searchX(payload) {
   if (!query) throw new Error("请先填写搜索词。");
   const latest = payload.latest !== false;
   const url = `https://x.com/search?q=${encodeURIComponent(query)}&src=typed_query${latest ? "&f=live" : "&f=top"}`;
-  const tab = await chrome.tabs.create({ url, active: true });
+  const tab = await chrome.tabs.create({ url, active: payload.active !== false });
   return { url, query, tabId: tab.id };
 }
 
 async function openUrl(payload) {
   const url = String(payload.url || "").trim();
-  if (!url) throw new Error("这条结果没有可打开的链接。");
+  if (!/^https?:\/\//i.test(url)) throw new Error("只打开 http 或 https 链接。");
   const tab = await chrome.tabs.create({ url, active: true });
   return { tabId: tab.id, url };
 }

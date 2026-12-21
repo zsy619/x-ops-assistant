@@ -206,6 +206,10 @@ h2 { font-size: 16px; line-height: 1.3; }
   color: var(--md-sys-color-on-surface);
   font-size: 14px;
   font-weight: 500;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .metric-row {
@@ -260,7 +264,11 @@ h2 { font-size: 16px; line-height: 1.3; }
 .context-actions button {
   flex: 1;
   min-width: 72px;
-  height: 40px;
+  min-height: 40px;
+  height: auto;
+  white-space: normal;
+  line-height: 1.2;
+  padding-block: 8px;
 }
 
 .more-actions { margin-top: 8px; }
@@ -555,6 +563,14 @@ body[data-view="ops"] .prefs-bar {
   white-space: pre-wrap;
   font-size: 14px;
   line-height: 1.5;
+}
+
+.library article > p:not(.who),
+#draftHistory article > p:not(.who) {
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .list .who,

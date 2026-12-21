@@ -1,13 +1,17 @@
 (() => {
   if (!isRuntimeAlive()) return;
-  if (globalThis.__xopsSourceReady === chrome.runtime.id) return;
-  globalThis.__xopsSourceReady = chrome.runtime.id;
+  if (isSameLiveSession()) return;
+  teardownPreviousSession();
 
-  const CONTENT_REV = "0.15.0";
+  const CONTENT_REV = "0.15.1";
   const MAX_WECHAT = 16000;
   const MAX_GITHUB = 12000;
+  let lastSignature = "";
+  let hrefTimer = 0;
+  let lastHref = location.href;
+  let emitGeneration = 0;
 
-  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  const onMessage = (message, _sender, sendResponse) => {
     if (!message?.type) return;
     if (message.type !== "PING" && message.type !== "GET_PAGE_CONTEXT") return;
     Promise.resolve()
@@ -15,13 +19,19 @@
       .then((result) => sendResponse({ ok: true, result }))
       .catch((error) => sendResponse({ ok: false, error: error.message || String(error) }));
     return true;
-  });
-
-  collectSourceContext()
-    .then((context) => {
-      chrome.runtime.sendMessage({ type: "PAGE_CONTEXT_UPDATED", payload: context }).catch(() => {});
-    })
-    .catch(() => {});
+  };
+  chrome.runtime.onMessage.addListener(onMessage);
+  startTracking();
+  markLiveSession();
+  globalThis.__xopsSourceCleanup = () => {
+    try {
+      chrome.runtime.onMessage.removeListener(onMessage);
+    } catch {
+      // runtime may already be gone
+    }
+    clearInterval(hrefTimer);
+    window.removeEventListener("popstate", scheduleEmit);
+  };
 
   function isRuntimeAlive() {
     try {
@@ -31,33 +41,155 @@
     }
   }
 
+  function isSameLiveSession() {
+    try {
+      return globalThis.__xopsSourceMarker?.id === chrome.runtime.id && globalThis.__xopsSourceReady;
+    } catch {
+      return false;
+    }
+  }
+
+  function markLiveSession() {
+    globalThis.__xopsSourceMarker = chrome.runtime;
+    globalThis.__xopsSourceReady = true;
+  }
+
+  function teardownPreviousSession() {
+    try {
+      globalThis.__xopsSourceCleanup?.();
+    } catch {
+      // previous session may already be invalid
+    }
+    globalThis.__xopsSourceCleanup = null;
+    globalThis.__xopsSourceReady = false;
+  }
+
+  function startTracking() {
+    hrefTimer = setInterval(() => {
+      if (location.href === lastHref) return;
+      lastHref = location.href;
+      scheduleEmit();
+    }, 800);
+    window.addEventListener("popstate", scheduleEmit);
+    scheduleEmit();
+  }
+
+  function scheduleEmit() {
+    const generation = ++emitGeneration;
+    collectSourceContext()
+      .then((context) => {
+        if (generation !== emitGeneration) return;
+        const signature = [context.url, context.tweetText, context.pageKind, context.readError || ""].join("|");
+        if (signature === lastSignature) return;
+        lastSignature = signature;
+        chrome.runtime.sendMessage({ type: "PAGE_CONTEXT_UPDATED", payload: context }).catch(() => {});
+      })
+      .catch(() => {});
+  }
+
   async function collectSourceContext() {
-    const host = location.hostname.replace(/^www\./, "");
+    const host = pageHost();
     if (host === "mp.weixin.qq.com") return readWechatArticle();
     if (host === "github.com") return readGithubPage();
     if (host === "gitlab.com" || host === "gitee.com") return readRepoPage(host === "gitlab.com" ? "gitlab" : "gitee");
-    if (host === "zhihu.com" || host.endsWith(".zhihu.com")) return readZhihuPage();
-    if (host === "juejin.cn") return readArticlePage("juejin", "掘金", ["h1.article-title", "h1"], [".markdown-body", "article", ".article-content"]);
-    if (host === "segmentfault.com") return readArticlePage("segmentfault", "思否", ["h1"], [".article-content", "article", ".markdown-body"]);
-    if (host === "weibo.com" || host === "m.weibo.cn") return readWeiboPage();
+    if (host === "zhihu.com" || host.endsWith(".zhihu.com")) {
+      if (!/\/p\/\d+|\/answer\/\d+|\/question\/\d+/.test(location.pathname)) {
+        return emptyContext("zhihu", "请打开一篇知乎文章或回答后再刷新。");
+      }
+      return readZhihuPage();
+    }
+    if (host === "juejin.cn") {
+      if (!/\/post\/\d+/.test(location.pathname)) return emptyContext("juejin", "请打开一篇掘金文章后再刷新。");
+      return readArticlePage("juejin", "掘金", ["h1.article-title", "h1"], [".markdown-body", "article", ".article-content"]);
+    }
+    if (host === "segmentfault.com") {
+      if (!/\/a\/\d+/.test(location.pathname)) return emptyContext("segmentfault", "请打开一篇思否文章后再刷新。");
+      return readArticlePage("segmentfault", "思否", ["h1"], [".article-content", "article", ".markdown-body"]);
+    }
+    if (host === "weibo.com" || host === "m.weibo.cn") {
+      if (!/\/(detail|status)\//.test(location.pathname) && !/\/\d{5,}\/[A-Za-z0-9]+/.test(location.pathname)) {
+        return emptyContext("weibo", "请打开一条微博详情后再刷新。");
+      }
+      return readWeiboPage();
+    }
     if (host.endsWith("okjike.com")) return readArticlePage("jike", "即刻", ["h1"], ["article", ".content", "main"]);
-    if (host === "medium.com" || host.endsWith(".medium.com")) return readArticlePage("medium", "Medium", ["h1"], ["article", "section"]);
-    if (host.endsWith("substack.com")) return readArticlePage("substack", "Substack", ["h1"], ["article", ".available-content", ".body"]);
-    if (host === "arxiv.org") return readArxivPage();
-    if (host === "huggingface.co") return readArticlePage("huggingface", "Hugging Face", ["h1"], [".prose", "article", "main"]);
-    if (host === "news.ycombinator.com") return readHackerNewsPage();
-    if (host === "bilibili.com") return readVideoPage("bilibili", "Bilibili", ["h1.video-title", ".video-title", "h1"], [".video-desc-container .desc-info-text", ".basic-desc-info", "#v_desc", ".up-description"]);
-    if (host === "youtube.com" || host === "youtu.be") return readVideoPage("youtube", "YouTube", ["h1", "h1.ytd-watch-metadata"], ["#description", "ytd-text-inline-expander", "#description-inline-expander"]);
-    if (host === "xiaohongshu.com") return readGuardedPage("xiaohongshu", "小红书", ["#detail-title", "h1"], ["#detail-desc", ".note-text", ".desc"]);
-    if (host === "linkedin.com") return readGuardedPage("linkedin", "LinkedIn", ["h1"], [".feed-shared-update-v2", ".update-components-text", "article"]);
-    if (host === "reddit.com") return readRedditPage();
-    if (host === "producthunt.com") return readArticlePage("producthunt", "Product Hunt", ["h1"], ["[data-test='header']", "main", "article"]);
-    if (host === "csdn.net" || host.endsWith(".csdn.net")) return readArticlePage("csdn", "CSDN", ["h1.title-article", "h1"], ["#content_views", "article", ".blog-content-box"]);
-    if (host === "cnblogs.com" || host.endsWith(".cnblogs.com")) return readArticlePage("cnblogs", "博客园", ["#cb_post_title_url", "h1"], ["#cnblogs_post_body", "article"]);
-    if (host === "stackoverflow.com") return readStackOverflowPage();
-    if (host === "npmjs.com") return readArticlePage("npm", "npm", ["h1"], ["#tabpanel-readme", "article", "main"]);
-    if (host === "pypi.org") return readArticlePage("pypi", "PyPI", ["h1"], [".project-description", "article", "main"]);
-    if (host === "yuque.com" || host.endsWith(".yuque.com")) return readArticlePage("yuque", "语雀", ["h1"], [".ne-viewer-body", "article", ".lake-content"]);
+    if (host === "medium.com" || host.endsWith(".medium.com")) {
+      if (!/\/p\/|\/@[^/]+\/[^/]+/.test(location.pathname) && location.pathname.split("/").filter(Boolean).length < 2) {
+        return emptyContext("medium", "请打开一篇 Medium 文章后再刷新。");
+      }
+      return readArticlePage("medium", "Medium", ["h1"], ["article", ".meteredContent", "section"]);
+    }
+    if (host.endsWith("substack.com")) {
+      if (!/\/p\//.test(location.pathname)) return emptyContext("substack", "请打开一篇 Substack 文章后再刷新。");
+      return readArticlePage("substack", "Substack", ["h1"], ["article", ".available-content", ".body"]);
+    }
+    if (host === "arxiv.org") {
+      if (/\/pdf\//.test(location.pathname)) return emptyContext("arxiv", "PDF 页读不到稳定正文。请打开摘要页或 HTML 页后再刷新。");
+      if (!/\/(abs|html)\//.test(location.pathname)) return emptyContext("arxiv", "请打开一篇 arXiv 摘要页后再刷新。");
+      return readArxivPage();
+    }
+    if (host === "huggingface.co") {
+      const parts = location.pathname.split("/").filter(Boolean);
+      const listing = parts.length === 0 || (["models", "datasets", "spaces", "papers"].includes(parts[0]) && parts.length < 3);
+      if (listing) {
+        return emptyContext("huggingface", "请打开一个具体的模型、数据集或论文页面后再刷新。");
+      }
+      return readArticlePage("huggingface", "Hugging Face", ["h1"], [".prose", ".model-card", "article", "main"]);
+    }
+    if (host === "news.ycombinator.com") {
+      if (!/[?&]id=\d+/.test(location.search)) return emptyContext("hackernews", "请打开一条 Hacker News 讨论后再刷新。");
+      return readHackerNewsPage();
+    }
+    if (host === "bilibili.com") {
+      if (!/\/video\//.test(location.pathname)) return emptyContext("bilibili", "请打开一个 Bilibili 视频页后再刷新。");
+      return readVideoPage("bilibili", "Bilibili", ["h1.video-title", ".video-title", "h1"], [".video-desc-container .desc-info-text", ".basic-desc-info", "#v_desc", ".up-description"]);
+    }
+    if (host === "youtube.com" || host === "youtu.be") {
+      if (host === "youtube.com" && !location.pathname.startsWith("/watch") && !location.pathname.startsWith("/shorts")) {
+        return emptyContext("youtube", "请打开一个 YouTube 视频页后再刷新。");
+      }
+      return readVideoPage("youtube", "YouTube", ["h1", "h1.ytd-watch-metadata"], ["#description", "ytd-text-inline-expander", "#description-inline-expander"]);
+    }
+    if (host === "xiaohongshu.com") {
+      if (!/\/explore\/|\/discovery\/item\//.test(location.pathname)) return emptyContext("xiaohongshu", "请打开一条小红书笔记后再刷新。");
+      return readGuardedPage("xiaohongshu", "小红书", ["#detail-title", "h1"], ["#detail-desc", ".note-text", ".desc"]);
+    }
+    if (host === "linkedin.com") {
+      if (!/\/feed\/update\/|\/posts\/|\/pulse\//.test(location.pathname)) return emptyContext("linkedin", "请打开一条 LinkedIn 帖子或文章后再刷新。");
+      return readGuardedPage("linkedin", "LinkedIn", ["h1"], [".feed-shared-update-v2", ".update-components-text", "article"]);
+    }
+    if (host === "reddit.com") {
+      if (!/\/comments\//.test(location.pathname)) return emptyContext("reddit", "请打开一条 Reddit 帖子后再刷新。");
+      return readRedditPage();
+    }
+    if (host === "producthunt.com") {
+      if (!/\/posts\//.test(location.pathname)) return emptyContext("producthunt", "请打开一个 Product Hunt 产品页后再刷新。");
+      return readArticlePage("producthunt", "Product Hunt", ["h1"], ["[data-test='header']", "main", "article"]);
+    }
+    if (host === "csdn.net" || host.endsWith(".csdn.net")) {
+      if (!/\/article\/details\/\d+/.test(location.pathname)) return emptyContext("csdn", "请打开一篇 CSDN 文章后再刷新。");
+      return readArticlePage("csdn", "CSDN", ["h1.title-article", "h1"], ["#content_views", "article", ".blog-content-box"]);
+    }
+    if (host === "cnblogs.com" || host.endsWith(".cnblogs.com")) {
+      if (!/\/p\/\d+|\/articles\/\d+|\/archive\//.test(location.pathname)) return emptyContext("cnblogs", "请打开一篇博客园文章后再刷新。");
+      return readArticlePage("cnblogs", "博客园", ["#cb_post_title_url", ".postTitle", "h1"], ["#cnblogs_post_body", "article"]);
+    }
+    if (host === "stackoverflow.com") {
+      if (!/\/questions\/\d+/.test(location.pathname)) return emptyContext("stackoverflow", "请打开一个 Stack Overflow 问题页后再刷新。");
+      return readStackOverflowPage();
+    }
+    if (host === "npmjs.com") {
+      if (!/^\/package\//.test(location.pathname)) return emptyContext("npm", "请打开一个 npm 软件包页面后再刷新。");
+      return readArticlePage("npm", "npm", ["h1"], ["#tabpanel-readme", "#readme", "article", "main"]);
+    }
+    if (host === "pypi.org") {
+      if (!/^\/project\//.test(location.pathname)) return emptyContext("pypi", "请打开一个 PyPI 项目页面后再刷新。");
+      return readArticlePage("pypi", "PyPI", ["h1"], [".project-description", "article", "main"]);
+    }
+    if (host === "yuque.com" || host.endsWith(".yuque.com")) {
+      if (location.pathname.split("/").filter(Boolean).length < 2) return emptyContext("yuque", "请打开一篇语雀文档后再刷新。");
+      return readArticlePage("yuque", "语雀", ["h1"], [".ne-viewer-body", "article", ".lake-content"]);
+    }
     if (host === "notion.so" || host.endsWith(".notion.site")) return readArticlePage("notion", "Notion", ["h1"], [".notion-page-content", "main", "article"]);
     if (host === "feishu.cn" || host.endsWith(".feishu.cn") || host.endsWith(".larksuite.com")) {
       return readArticlePage("feishu", "飞书", ["h1"], [".wiki-content", ".doc-content", "article", "main"]);
@@ -72,9 +204,15 @@
     const published = textOf("#publish_time");
     const bodyNode = document.querySelector("#js_content");
     const body = clip(cleanNodeText(bodyNode), MAX_WECHAT);
+    const imageAlts = [...(bodyNode?.querySelectorAll("img") || [])]
+      .map((img) => String(img.getAttribute("alt") || img.getAttribute("data-caption") || "").trim())
+      .filter((item) => item.length >= 2)
+      .slice(0, 6);
     const selection = String(window.getSelection?.() || "").trim();
-    if (!body && !selection) {
-      return emptyContext("wechat", "没有读到公众号正文。请打开一篇可阅读的文章后再刷新。");
+    const selected = selection.length >= 20 ? selection : "";
+    if (!body && !selected) {
+      const blocked = textOf("#js_tags_preview_toast, .share_notice, #js_preview_area") || /环境异常|请在微信客户端打开/.test(document.body?.textContent || "");
+      return emptyContext("wechat", blocked ? "这篇公众号文章当前读不到正文，可能需要在微信里打开或登录后再刷新。" : "没有读到公众号正文。请打开一篇可阅读的文章后再刷新。");
     }
     return {
       url: location.href,
@@ -84,9 +222,9 @@
       sourceKind: "wechat",
       author,
       handle: "",
-      tweetText: selection || [title, body].filter(Boolean).join("\n\n"),
+      tweetText: [`来源：${title || document.title}`, author ? `作者：${author}` : "", published ? `发布时间：${published}` : "", `链接：${location.href}`, selected || body, imageAlts.length ? `配图说明：${imageAlts.join("；")}` : ""].filter(Boolean).join("\n\n"),
       pageText: body,
-      selection,
+      selection: selected,
       published,
       replies: [],
       replyCount: 0,
@@ -100,8 +238,9 @@
 
   async function readGithubPage() {
     const info = parseGithubLocation(location.href);
-    if (!info) return emptyContext("github", "当前 GitHub 页还不能作为材料。请打开仓库首页、文件、Issue 或 PR。");
-    const selection = String(window.getSelection?.() || "").trim();
+    if (!info) return emptyContext("github", "当前 GitHub 页还不能作为材料。请打开仓库首页、文件、Issue、Discussion、Release 或 PR。");
+    const rawSelection = String(window.getSelection?.() || "").trim();
+    const selection = rawSelection.length >= 20 ? rawSelection : "";
     let body = "";
     let pageKind = "github";
     let title = document.title;
@@ -109,11 +248,21 @@
       pageKind = "github-file";
       title = `${info.owner}/${info.repo}/${info.path}`;
       body = selection || (await readGithubFile(info));
-    } else if (info.kind === "issue" || info.kind === "pr") {
-      pageKind = info.kind === "pr" ? "github-pr" : "github-issue";
+    } else if (info.kind === "issue" || info.kind === "pr" || info.kind === "discussion") {
+      pageKind = info.kind === "pr" ? "github-pr" : info.kind === "discussion" ? "github-discussion" : "github-issue";
       await waitFor(() => issueTitle() || issueBody());
       title = issueTitle() || title;
       body = selection || issueBody();
+    } else if (info.kind === "release") {
+      pageKind = "github-release";
+      await waitFor(() => releaseNotes());
+      title = `${info.owner}/${info.repo} ${info.number}`;
+      body = selection || releaseNotes();
+    } else if (info.kind === "wiki") {
+      pageKind = "github-wiki";
+      await waitFor(() => readmeText());
+      title = `${info.owner}/${info.repo} wiki`;
+      body = selection || readmeText();
     } else if (info.kind === "readme") {
       pageKind = "github-readme";
       await waitFor(() => readmeText());
@@ -122,7 +271,7 @@
     }
     body = clip(body, MAX_GITHUB);
     if (!body) {
-      return emptyContext(pageKind, "没有读到可用的 README、文件、Issue 或 PR 正文。请打开对应页面后再刷新。");
+      return emptyContext(pageKind, info.kind === "file" ? "没有读到可用的源码正文。如果这是图片、压缩包或其他二进制文件，请改开 README、Issue 或文本文件。" : "没有读到可用的 README、Wiki、文件、Issue 或 PR 正文。请打开对应页面后再刷新。");
     }
     const header = [
       `仓库：${info.owner}/${info.repo}`,
@@ -154,16 +303,16 @@
     };
   }
 
-  async function readGithubFile(info) {
-    const rawLink = document.querySelector('a[data-testid="raw-button"], a[href*="/raw/"]');
-    const rawUrl = rawLink?.href || (info.path ? `https://github.com/${info.owner}/${info.repo}/raw/${info.ref}/${info.path}` : "");
+  async function readGithubFile(info, sourceKind = "github") {
+    const rawLink = document.querySelector('a[data-testid="raw-button"], a[href*="/raw/"], a[href*="/-/raw/"]');
+    const rawUrl = rawLink?.href || repoRawUrl(info, sourceKind);
     if (rawUrl) {
       try {
-        const response = await fetch(rawUrl, { credentials: "include" });
+        const response = await fetch(rawUrl, { credentials: "include", signal: AbortSignal.timeout(8000) });
         const type = response.headers.get("content-type") || "";
-        if (response.ok && !/text\/html/i.test(type)) {
+        if (response.ok && !/text\/html|image\/|audio\/|video\/|octet-stream|pdf/i.test(type)) {
           const text = await response.text();
-          if (text && !/^<!DOCTYPE html/i.test(text.trim())) return text;
+          if (text && !/^<!DOCTYPE html/i.test(text.trim()) && !text.includes("\u0000")) return text;
         }
       } catch {
         // fall through to the visible code
@@ -188,6 +337,12 @@
 
   function issueTitle() {
     return textOf('[data-testid="issue-title"], .js-issue-title, bdi.js-issue-title, h1');
+  }
+
+  function releaseNotes() {
+    return cleanNodeText(
+      document.querySelector("[data-testid='release-body'], .release-body, .markdown-body, article")
+    );
   }
 
   function issueBody() {
@@ -227,12 +382,17 @@
       if (!section) return { owner, repo, kind: "readme", ref: "", path: "", number: "" };
       if (section === "blob" || section === "blame") {
         if (rest[0] === "refs" && rest[1] === "heads" && rest[2]) {
-          return { owner, repo, kind: "file", ref: rest.slice(0, 3).join("/"), path: rest.slice(3).join("/"), number: "" };
+          return { owner, repo, kind: "file", ref: rest.slice(0, 3).join("/"), path: decodePath(rest.slice(3).join("/")), number: "" };
         }
-        return { owner, repo, kind: "file", ref: rest[0] || "", path: rest.slice(1).join("/"), number: "" };
+        return { owner, repo, kind: "file", ref: rest[0] || "", path: decodePath(rest.slice(1).join("/")), number: "" };
       }
       if (section === "issues" && rest[0]) return { owner, repo, kind: "issue", ref: "", path: "", number: rest[0] };
+      if (section === "discussions" && rest[0]) return { owner, repo, kind: "discussion", ref: "", path: "", number: rest[0] };
+      if (section === "wiki") return { owner, repo, kind: "wiki", ref: "", path: decodePath(rest.join("/")), number: "" };
       if (section === "pull" && rest[0]) return { owner, repo, kind: "pr", ref: "", path: "", number: rest[0] };
+      if (section === "releases" && rest[0] === "tag" && rest[1]) {
+        return { owner, repo, kind: "release", ref: "", path: "", number: decodeURIComponent(rest.slice(1).join("/")) };
+      }
       if (section === "tree") return { owner, repo, kind: "readme", ref: rest[0] || "", path: "", number: "" };
       return null;
     } catch {
@@ -245,19 +405,30 @@
     if (!info || info.kind === "other") {
       return emptyContext(sourceKind, "当前仓库页还不能作为材料。请打开 README、文件、Issue 或合并请求。");
     }
-    const selection = String(window.getSelection?.() || "").trim();
+    const rawSelection = String(window.getSelection?.() || "").trim();
+    const selection = rawSelection.length >= 20 ? rawSelection : "";
     let body = "";
     let pageKind = sourceKind;
     let title = document.title;
     if (info.kind === "file") {
       pageKind = `${sourceKind}-file`;
       title = `${info.owner}/${info.repo}/${info.path}`;
-      body = selection || (await readGithubFile(info));
-    } else if (info.kind === "issue" || info.kind === "pr") {
-      pageKind = info.kind === "pr" ? `${sourceKind}-pr` : `${sourceKind}-issue`;
+      body = selection || (await readGithubFile(info, sourceKind));
+    } else if (info.kind === "issue" || info.kind === "pr" || info.kind === "discussion") {
+      pageKind = info.kind === "pr" ? `${sourceKind}-pr` : info.kind === "discussion" ? `${sourceKind}-discussion` : `${sourceKind}-issue`;
       await waitFor(() => issueTitle() || issueBody());
       title = issueTitle() || title;
       body = selection || issueBody();
+    } else if (info.kind === "release") {
+      pageKind = `${sourceKind}-release`;
+      await waitFor(() => releaseNotes());
+      title = `${info.owner}/${info.repo} ${info.number}`;
+      body = selection || releaseNotes();
+    } else if (info.kind === "wiki") {
+      pageKind = `${sourceKind}-wiki`;
+      await waitFor(() => readmeText());
+      title = `${info.owner}/${info.repo} wiki`;
+      body = selection || readmeText();
     } else {
       pageKind = `${sourceKind}-readme`;
       await waitFor(() => readmeText());
@@ -294,12 +465,15 @@
 
   async function readArticlePage(sourceKind, label, titleSelectors, bodySelectors) {
     await waitFor(() => firstText(titleSelectors) || firstText(bodySelectors));
+    const selection = String(window.getSelection?.() || "").trim();
+    const selected = selection.length >= 20 ? selection : "";
     return materialContext({
       sourceKind,
       pageKind: sourceKind,
       title: firstText(titleSelectors) || metaContent("og:title") || document.title,
       author: metaContent("author") || textOf("[rel='author'], .author, .username"),
-      body: firstText(bodySelectors),
+      body: selected || firstText(bodySelectors),
+      selection: selected,
       emptyReason: `没有读到${label}正文。请打开具体文章后再刷新。`,
     });
   }
@@ -321,14 +495,15 @@
     const title = textOf("h1.title").replace(/^Title:\s*/i, "") || document.title;
     const authors = textOf(".authors").replace(/^Authors:\s*/i, "");
     const abstract = textOf("blockquote.abstract").replace(/^Abstract:\s*/i, "");
+    const htmlBody = abstract || firstText([".ltx_abstract", "article.ltx_document", "article", "main"]);
     return materialContext({
       sourceKind: "arxiv",
-      pageKind: "arxiv",
+      pageKind: location.pathname.includes("/html/") ? "arxiv-html" : "arxiv",
       title,
       author: authors,
-      body: abstract,
-      extra: ["材料范围：只读取论文标题、作者和摘要，不读取整篇 PDF。"],
-      emptyReason: "没有读到 arXiv 摘要。请打开论文摘要页后再刷新。",
+      body: htmlBody,
+      extra: [abstract ? "材料范围：只读取论文标题、作者和摘要。" : "材料范围：当前是 HTML 页，读取可见正文，不读取 PDF。"],
+      emptyReason: "没有读到 arXiv 摘要或 HTML 正文。请打开论文摘要页后再刷新。",
     });
   }
 
@@ -352,7 +527,7 @@
 
   async function readVideoPage(sourceKind, label, titleSelectors, bodySelectors) {
     await waitFor(() => firstText(titleSelectors) || firstText(bodySelectors));
-    const captions = firstText([".bpx-player-subtitle-panel-text", ".ytd-transcript-segment-renderer", "#segments-container"]);
+    const captions = joinedText([".bpx-player-subtitle-panel-text", ".ytd-transcript-segment-renderer", "#segments-container .segment-text", "#segments-container"]);
     const description = firstText(bodySelectors).replace(/^[-–—]\s*/, "").trim();
     return materialContext({
       sourceKind,
@@ -368,8 +543,9 @@
   async function readGuardedPage(sourceKind, label, titleSelectors, bodySelectors) {
     await waitFor(() => firstText(bodySelectors) || String(window.getSelection?.() || "").trim());
     const selection = String(window.getSelection?.() || "").trim();
-    const body = selection || firstText(bodySelectors);
-    if (!selection && body.length < 40) {
+    const selected = selection.length >= 20 ? selection : "";
+    const body = selected || firstText(bodySelectors);
+    if (!selected && body.length < 40) {
       return emptyContext(sourceKind, `${label}正文当前不可见。请先展开内容，或选中文字后再刷新。`);
     }
     return materialContext({
@@ -378,7 +554,7 @@
       title: firstText(titleSelectors) || document.title,
       author: textOf(".author, .username, .update-components-actor__name"),
       body,
-      selection,
+      selection: selected,
       emptyReason: `没有读到${label}正文。`,
     });
   }
@@ -417,8 +593,9 @@
   async function readGenericArticle() {
     await waitFor(() => document.querySelector("article, main, [role='main']") || document.body);
     const selection = String(window.getSelection?.() || "").trim();
-    const body = selection || extractReadableText();
-    if (!selection && body.length < 80) {
+    const selected = selection.length >= 20 ? selection : "";
+    const body = selected || extractReadableText();
+    if (!selected && body.length < 80) {
       return emptyContext("web", "没有稳定读到正文。请选中要改写的文字后再刷新。");
     }
     return materialContext({
@@ -427,7 +604,7 @@
       title: metaContent("og:title") || textOf("h1") || document.title,
       author: metaContent("author") || metaContent("og:article:author"),
       body,
-      selection,
+      selection: selected,
       extra: ["材料范围：通用网页读取。如果正文不准，请先选中文字再刷新。"],
       emptyReason: "没有读到网页正文。",
     });
@@ -435,7 +612,8 @@
 
   function materialContext({ sourceKind, pageKind, title, author = "", handle = "", body = "", selection = "", extra = [], emptyReason }) {
     const picked = String(selection || window.getSelection?.() || "").trim();
-    const text = clip(picked || body, 16000);
+    const useSelection = picked.length >= 20;
+    const text = clip(useSelection ? picked : body, 16000);
     if (!text) return emptyContext(pageKind || sourceKind, emptyReason);
     const header = [`来源：${title || document.title}`, author ? `作者：${author}` : "", `链接：${location.href}`, ...extra].filter(Boolean).join("\n");
     return {
@@ -448,7 +626,7 @@
       handle,
       tweetText: `${header}\n\n${text}`,
       pageText: text,
-      selection: picked,
+      selection: useSelection ? picked : "",
       replies: [],
       replyCount: 0,
       metrics: {},
@@ -461,15 +639,31 @@
 
   function extractReadableText() {
     const selectors = ["article", "[itemprop='articleBody']", "main", "[role='main']", ".post-content", ".article-content", ".markdown-body", "#content"];
-    let best = "";
     for (const selector of selectors) {
+      let best = "";
       for (const node of document.querySelectorAll(selector)) {
         const text = cleanNodeText(node);
         if (text.length > best.length) best = text;
       }
+      if (best.length >= 80) return best;
     }
-    if (best.length >= 80) return best;
     return cleanNodeText(document.body);
+  }
+
+  function pageHost() {
+    const host = location.hostname.replace(/^www\./, "");
+    if (host === "m.bilibili.com") return "bilibili.com";
+    if (host === "m.youtube.com") return "youtube.com";
+    return host;
+  }
+
+  function joinedText(selectors) {
+    for (const selector of selectors) {
+      const nodes = [...document.querySelectorAll(selector)];
+      const text = nodes.map((node) => cleanNodeText(node)).filter(Boolean).join("\n");
+      if (text) return text;
+    }
+    return "";
   }
 
   function firstText(selectors) {
@@ -482,7 +676,7 @@
   }
 
   function detectLocalSourceKind() {
-    const host = location.hostname.replace(/^www\./, "");
+    const host = pageHost();
     if (host === "mp.weixin.qq.com") return "wechat";
     if (host === "github.com") return "github";
     if (host === "gitlab.com") return "gitlab";
@@ -514,6 +708,23 @@
     return "web";
   }
 
+  function decodePath(value) {
+    try {
+      return decodeURIComponent(value);
+    } catch {
+      return value;
+    }
+  }
+
+  function repoRawUrl(info, sourceKind) {
+    if (!info?.path) return "";
+    const ref = String(info.ref || "HEAD").split("/").map(encodeURIComponent).join("/");
+    const path = String(info.path).split("/").map(encodeURIComponent).join("/");
+    if (sourceKind === "gitlab") return `https://gitlab.com/${info.owner}/${info.repo}/-/raw/${ref}/${path}`;
+    if (sourceKind === "gitee") return `https://gitee.com/${info.owner}/${info.repo}/raw/${ref}/${path}`;
+    return `https://github.com/${info.owner}/${info.repo}/raw/${ref}/${path}`;
+  }
+
   function parseRepoLocation(url) {
     try {
       const parsed = new URL(url);
@@ -526,10 +737,13 @@
       if (!owner || !repo) return null;
       if (!section) return { owner, repo, kind: "readme", ref: "", path: "", number: "" };
       if (["blob", "blame", "raw", "src"].includes(section)) {
-        return { owner, repo, kind: "file", ref: rest[0] || "", path: rest.slice(1).join("/"), number: "" };
+        return { owner, repo, kind: "file", ref: rest[0] || "", path: decodePath(rest.slice(1).join("/")), number: "" };
       }
       if (section === "issues" && rest[0]) return { owner, repo, kind: "issue", ref: "", path: "", number: rest[0] };
+      if (section === "discussions" && rest[0]) return { owner, repo, kind: "discussion", ref: "", path: "", number: rest[0] };
+      if (section === "wikis" || section === "wiki") return { owner, repo, kind: "wiki", ref: "", path: decodePath(rest.join("/")), number: "" };
       if (["pull", "pulls", "merge_requests"].includes(section) && rest[0]) return { owner, repo, kind: "pr", ref: "", path: "", number: rest[0] };
+      if (section === "releases" && rest[0]) return { owner, repo, kind: "release", ref: "", path: "", number: decodeURIComponent(rest[0]) };
       if (section === "tree") return { owner, repo, kind: "readme", ref: rest[0] || "", path: "", number: "" };
       return { owner, repo, kind: "other", ref: "", path: "", number: "" };
     } catch {
@@ -540,7 +754,7 @@
   function cleanNodeText(node) {
     if (!node) return "";
     const clone = node.cloneNode(true);
-    clone.querySelectorAll("script, style, noscript, svg, .qr_code_pc, #js_tags_preview_toast").forEach((item) => item.remove());
+    clone.querySelectorAll("script, style, noscript, svg, nav, footer, aside, .qr_code_pc, #js_tags_preview_toast, .recommend, .sidebar").forEach((item) => item.remove());
     return String(clone.textContent || "")
       .replace(/\u00a0/g, " ")
       .replace(/[ \t]+\n/g, "\n")
@@ -553,7 +767,9 @@
   }
 
   function metaContent(property) {
-    return String(document.querySelector(`meta[property="${property}"]`)?.getAttribute("content") || "").trim();
+    return String(
+      document.querySelector(`meta[property="${property}"], meta[name="${property}"]`)?.getAttribute("content") || ""
+    ).trim();
   }
 
   function clip(text, max) {

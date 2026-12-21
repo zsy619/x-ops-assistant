@@ -35,10 +35,14 @@ export const DEDICATED_SOURCE_MATCHES = [
   "https://twitter.com/*",
   "https://mp.weixin.qq.com/*",
   "https://github.com/*",
+  "https://www.github.com/*",
+  "https://zhihu.com/*",
   "https://www.zhihu.com/*",
   "https://zhuanlan.zhihu.com/*",
   "https://juejin.cn/*",
+  "https://www.juejin.cn/*",
   "https://segmentfault.com/*",
+  "https://www.segmentfault.com/*",
   "https://weibo.com/*",
   "https://www.weibo.com/*",
   "https://m.weibo.cn/*",
@@ -48,27 +52,49 @@ export const DEDICATED_SOURCE_MATCHES = [
   "https://*.medium.com/*",
   "https://*.substack.com/*",
   "https://arxiv.org/*",
+  "https://www.arxiv.org/*",
   "https://huggingface.co/*",
+  "https://www.huggingface.co/*",
   "https://gitlab.com/*",
+  "https://www.gitlab.com/*",
   "https://gitee.com/*",
+  "https://www.gitee.com/*",
   "https://news.ycombinator.com/*",
+  "https://bilibili.com/*",
   "https://www.bilibili.com/*",
+  "https://m.bilibili.com/*",
+  "https://youtube.com/*",
   "https://www.youtube.com/*",
+  "https://m.youtube.com/*",
   "https://youtu.be/*",
+  "https://xiaohongshu.com/*",
   "https://www.xiaohongshu.com/*",
+  "https://linkedin.com/*",
   "https://www.linkedin.com/*",
+  "https://reddit.com/*",
   "https://www.reddit.com/*",
   "https://old.reddit.com/*",
+  "https://producthunt.com/*",
   "https://www.producthunt.com/*",
   "https://blog.csdn.net/*",
+  "https://www.csdn.net/*",
+  "https://cnblogs.com/*",
   "https://www.cnblogs.com/*",
+  "https://*.cnblogs.com/*",
   "https://stackoverflow.com/*",
+  "https://www.stackoverflow.com/*",
+  "https://npmjs.com/*",
   "https://www.npmjs.com/*",
   "https://pypi.org/*",
+  "https://www.pypi.org/*",
+  "https://yuque.com/*",
   "https://www.yuque.com/*",
+  "https://*.yuque.com/*",
   "https://*.notion.site/*",
+  "https://notion.so/*",
   "https://www.notion.so/*",
   "https://*.feishu.cn/*",
+  "https://*.larksuite.com/*",
 ];
 
 export function detectSourceKind(url = "") {
@@ -106,6 +132,12 @@ export function parseGithubUrl(url = "") {
   return parseRepoUrl(url, "github.com");
 }
 
+export function githubOpenSourceUrl(url = "") {
+  const info = parseGithubUrl(url);
+  if (!info?.owner || !info?.repo) return "";
+  return `https://github.com/${info.owner}/${info.repo}`;
+}
+
 export function parseRepoUrl(url = "", expectedHost = "") {
   let parsed;
   try {
@@ -129,8 +161,16 @@ export function parseRepoUrl(url = "", expectedHost = "") {
     return { owner, repo, kind: "file", ref: refAndPath.ref, path: refAndPath.path, number: "" };
   }
   if (section === "issues" && rest[0]) return { owner, repo, kind: "issue", ref: "", path: "", number: rest[0] };
+  if (section === "discussions" && rest[0]) return { owner, repo, kind: "discussion", ref: "", path: "", number: rest[0] };
+  if (section === "wiki" || section === "wikis") return { owner, repo, kind: "wiki", ref: "", path: rest.join("/"), number: "" };
   if ((section === "pull" || section === "pulls" || section === "merge_requests") && rest[0]) {
     return { owner, repo, kind: "pr", ref: "", path: "", number: rest[0] };
+  }
+  if (section === "releases" && rest[0] === "tag" && rest[1]) {
+    return { owner, repo, kind: "release", ref: "", path: "", number: decodeURIComponent(rest.slice(1).join("/")) };
+  }
+  if (section === "releases" && rest[0]) {
+    return { owner, repo, kind: "release", ref: "", path: "", number: decodeURIComponent(rest[0]) };
   }
   if (section === "tree" || section === "src") return { owner, repo, kind: "readme", ref: rest[0] || "", path: rest.slice(1).join("/"), number: "" };
   return { owner, repo, kind: "other", ref: "", path: "", number: "" };

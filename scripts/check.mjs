@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { buildSearchQuery, parseReplyDrafts, parseSearchKeywords, xWeightedLength } from "../src/lib/drafts.js";
 import { FEATURE_CATALOG, catalogStats, filterCatalog } from "../src/lib/catalog.js";
 import {
+  classifyImageIntent,
   clipPrompt,
   composeXImagePrompt,
   parseImagePlan,
@@ -9,7 +10,7 @@ import {
   xImageSpec,
 } from "../src/lib/image-prompt.js";
 import { buildMessages } from "../src/lib/prompts.js";
-import { clipSourceText, detectSourceKind, parseGithubUrl, parseRepoUrl } from "../src/lib/source.js";
+import { clipSourceText, detectSourceKind, githubOpenSourceUrl, parseGithubUrl, parseRepoUrl } from "../src/lib/source.js";
 import {
   angleGapNotes,
   buildSearchQueryWithOps,
@@ -17,6 +18,7 @@ import {
   draftLengthAdvice,
   engagementSnapshot,
   extractEntities,
+  ensureGithubTweetDraft,
   firstLineCheck,
   foldPreview,
   goldenWindowNotes,
@@ -73,6 +75,8 @@ assert(buildSearchQueryWithOps({ base: "grok", lang: "zh", minFaves: 10, replies
 assert(buildSearchQueryWithOps({ base: "grok", minRetweets: 5, verified: true, question: true }).includes("min_retweets:5"), "search ops min retweets");
 assert(normalizeThreadNumbers("1. 先看评论\n2. 再决定回复") === "1/ 先看评论\n\n2/ 再决定回复", "normalize thread numbers");
 assert(localPublishCheck("看 https://bit.ly/demo 再决定", { tweetText: "原文" }).issues.some((item) => item.includes("短链")), "short link warning");
+assert(localPublishCheck("这篇材料值得看。", { sourceKind: "wechat", url: "https://mp.weixin.qq.com/s/demo", tweetText: "原文很长而且完全不同" }).issues.some((item) => item.includes("来源链接")), "external drafts are asked to keep the source link");
+assert(!localPublishCheck("原文见 https://mp.weixin.qq.com/s/demo", { sourceKind: "wechat", url: "https://mp.weixin.qq.com/s/demo?utm_source=x", tweetText: "原文很长而且完全不同" }).issues.some((item) => item.includes("来源链接")), "source link check accepts the same article path without tracking parameters");
 assert(mentionAfterLimit(`${"字".repeat(200)} @lateuser`).includes("@lateuser"), "mention after 280");
 assert(draftLengthAdvice("短帖", 280).weighted === 4, "length advice weighted");
 
@@ -99,20 +103,35 @@ assert(content.includes("findReplyComposer"), "reply fill stays on the reply edi
 assert(!content.includes("function findComposer("), "composer lookup is no longer a single shared reply box");
 assert(content.includes('article[data-testid="tweet"]'), "content script still reads classic tweet cards");
 assert(content.includes("div[lang]"), "content script reads the current X client post text");
+assert(content.includes('span[data-text="true"]'), "content script can read posts that only expose data-text spans");
 assert(content.includes("readTweetText"), "content script joins every visible post text block");
 assert(content.includes("readViews"), "content script reads views from the status timestamp row");
 assert(content.includes('data-article-part="body"'), "content script reads current X articles");
 assert(content.includes("collectContextWhenReady"), "refresh waits for post or article text");
-assert(content.includes('CONTENT_REV = "0.15.0"'), "content script reports the reader revision");
+assert(content.includes('CONTENT_REV = "0.15.1"'), "content script reports the reader revision");
 const sourceReader = readFileSync(new URL("../src/content/source-reader.js", import.meta.url), "utf8");
 assert(sourceReader.includes("#js_content"), "source reader reads WeChat article bodies");
 assert(sourceReader.includes("github-file") && sourceReader.includes("/raw/"), "source reader reads GitHub files");
 assert(sourceReader.includes("github-issue") && sourceReader.includes("github-pr"), "source reader reads GitHub issues and pull requests");
 assert(sourceReader.includes("readZhihuPage") && sourceReader.includes("readGenericArticle"), "source reader covers dedicated platforms and generic articles");
 assert(sourceReader.includes("readVideoPage") && sourceReader.includes("没有读到字幕"), "video sources only use visible title, description, and captions");
-assert(sourceReader.includes('CONTENT_REV = "0.15.0"'), "source reader reports the reader revision");
+assert(sourceReader.includes("joinedText"), "video captions join every visible subtitle segment");
+assert(sourceReader.includes('meta[name="${property}"]'), "source reader reads both Open Graph and name metadata");
+assert(sourceReader.includes('CONTENT_REV = "0.15.1"'), "source reader reports the reader revision");
+assert(sourceReader.includes("startTracking"), "source reader follows in-page navigation");
+assert(sourceReader.includes("emitGeneration"), "source reader ignores stale page reads after navigation");
+assert(sourceReader.includes("请打开一篇掘金文章后再刷新"), "source reader rejects Juejin homepages");
+assert(sourceReader.includes("请打开一篇 Substack 文章后再刷新"), "source reader rejects Substack homepages");
+assert(sourceReader.includes("请打开一条小红书笔记后再刷新"), "source reader rejects Xiaohongshu feeds");
+assert(sourceReader.includes("请打开一条微博详情后再刷新"), "source reader rejects the Weibo home feed");
+assert(sourceReader.includes("请打开一个 Product Hunt 产品页后再刷新"), "source reader rejects the Product Hunt homepage");
+assert(sourceReader.includes("请打开一篇语雀文档后再刷新"), "source reader rejects Yuque homepages");
+assert(sourceReader.includes("请打开一条 LinkedIn 帖子或文章后再刷新"), "source reader rejects the LinkedIn home feed");
+assert(sourceReader.includes("请打开一条 Hacker News 讨论后再刷新"), "source reader rejects the Hacker News front page");
+assert(sourceReader.includes("repoRawUrl") && sourceReader.includes("/-/raw/"), "GitLab file reads use the GitLab raw path");
 assert(!sourceReader.includes("innerHTML"), "source reader does not assign innerHTML");
 assert(content.includes("pasteFilesIntoComposer"), "post fill pastes generated images into the composer");
+assert(content.includes('detectPageKind() === "compose"'), "the dedicated compose page is treated as a post composer");
 assert(content.includes("waitForMediaInput"), "post fill waits for the X image upload input");
 assert(content.includes("xops.pendingImages"), "publish images can be recovered from session storage");
 assert(content.includes("readArticleFallbackText"), "article pages fall back to the visible reader text");
@@ -128,6 +147,8 @@ const sidepanelHtml = readFileSync(new URL("../src/sidepanel/sidepanel.html", im
 assert(!sidepanelHtml.includes("/ 280"), "side panel html does not show a 280 cap");
 assert(sidepanelHtml.includes('id="busyOverlay"'), "side panel has a generation overlay");
 assert(sidepanelHtml.includes("检索 1000 个运营功能点"), "side panel searches the 1000-point catalog");
+assert(sidepanelHtml.includes("当前材料"), "side panel labels the workbench as current material");
+assert(sidepanelHtml.includes('id="saveSourceBtn"') && sidepanel.includes("saveCurrentMaterial"), "current material can be saved into the local library");
 assert(sidepanel.includes("filterCatalog"), "side panel filters the full catalog");
 assert(sidepanel.includes("xWeightedLength"), "side panel shows weighted length");
 assert(sidepanel.includes("busyOverlay"), "side panel script toggles the generation overlay");
@@ -138,7 +159,24 @@ assert(sidepanel.includes("generateWithModel"), "side panel waits for the model 
 assert(sidepanel.includes("chatCompletion"), "side panel calls the model directly");
 assert(sidepanel.includes("getRefreshTab"), "refresh reads the source tab currently on screen");
 assert(sidepanel.includes("isReadableSourceUrl"), "refresh accepts WeChat and GitHub tabs");
+assert(sidepanel.includes("ensureGithubTweetDraft"), "GitHub drafts are normalized to end with the open-source address");
 assert(sidepanel.includes("X_ONLY_BUTTON_IDS"), "X engagement stays disabled on external sources");
+assert(sidepanel.includes("没有打开的 X 标签页"), "publish asks for an X tab instead of writing into the source page");
+assert(sidepanel.includes("ensurePublishTab") && sidepanel.includes("https://x.com/compose/post"), "fill and send open the X composer when none is already open");
+assert(sidepanel.includes("context.readError"), "unreadable source pages keep their specific reason on screen");
+assert(sidepanel.includes("sender.tab?.active === false"), "background source tabs do not overwrite the active material");
+assert(sidepanel.includes("refreshGeneration"), "a slower page read cannot overwrite a newer refresh");
+assert(sidepanel.includes("info?.tabId === searchTabId"), "opening a similar-post search does not replace the external material");
+assert(sidepanel.includes("active: !keepSource"), "similar-post search stays in the background while an external source is open");
+assert(sidepanel.includes("shouldPreserveSource"), "opening X to publish does not replace the external material");
+assert(
+  /shouldPreserveSource\(\)[\s\S]{0,320}isXUrl\(tab\.url\)\) return/.test(sidepanel),
+  "while external material is preserved, X tab switches do not trigger a refresh"
+);
+assert(sidepanel.includes("只打开 http 或 https 链接"), "saved source links only open web URLs");
+assert(sidepanel.includes("window.getSelection?.() || \"\").trim()) return"), "selecting source text does not collapse the material preview");
+assert(sidepanel.includes("评论相关任务只针对 X 帖子"), "comment-only actions stay on X posts");
+assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "wechat", tweetText: "来源：文章\\n\\n正文", pageText: "正文" } }).every((item) => !item.content.includes("页面摘录：")), "external prompts do not repeat the same source body twice");
 assert(sidepanel.includes("已读取当前页正文"), "refresh confirms that page text was read");
 const sidepanelCss = readFileSync(new URL("../src/sidepanel/sidepanel.css", import.meta.url), "utf8");
 assert(!sidepanelCss.includes("max-height: 42px"), "current post text is no longer clipped to one line");
@@ -146,13 +184,26 @@ assert(sidepanelCss.includes("min-height: 0"), "side panel scroll region can shr
 assert(sidepanelCss.includes("::-webkit-scrollbar"), "side panel shows a visible scrollbar");
 assert(sidepanelCss.includes("overflow-y: scroll"), "side panel keeps the scrollbar visible");
 assert(sidepanelHtml.indexOf('class="scroll"') < sidepanelHtml.indexOf('class="context-strip"'), "current post sits inside the page scroll region");
-assert(manifest.version === "0.15.0", "manifest version matches the reader revision");
+assert(manifest.version === "0.15.1", "manifest version matches the reader revision");
 assert(manifest.host_permissions.includes("https://zhuanlan.zhihu.com/*"), "manifest can read Zhihu articles");
 assert(manifest.host_permissions.includes("https://juejin.cn/*"), "manifest can read Juejin articles");
 assert(manifest.host_permissions.includes("https://arxiv.org/*"), "manifest can read arXiv abstracts");
 assert(manifest.host_permissions.includes("https://mp.weixin.qq.com/*"), "manifest can read WeChat articles");
 assert(manifest.host_permissions.includes("https://github.com/*"), "manifest can read GitHub pages");
+assert(manifest.host_permissions.includes("https://www.github.com/*"), "manifest can read www GitHub pages");
+assert(manifest.host_permissions.includes("https://youtube.com/*"), "manifest can read YouTube without the www host");
+assert(manifest.host_permissions.includes("https://*.cnblogs.com/*"), "manifest can read personal Cnblogs domains");
+assert(sourceReader.includes("PDF 页读不到稳定正文"), "arXiv PDF pages ask the user to open the abstract or HTML page");
+assert(sourceReader.includes("pageHost") && sourceReader.includes('host === "m.weibo.cn"'), "source reader keeps Weibo mobile hosts and maps Bilibili mobile hosts");
+assert(sourceReader.includes("picked.length >= 20"), "short accidental selections do not replace the article body");
+assert(sourceReader.includes("请在微信客户端打开"), "WeChat reader explains when the article body is blocked");
+assert(sourceReader.includes("配图说明"), "WeChat reader keeps visible image captions for later image matching");
 assert(manifest.content_scripts.some((item) => item.js?.includes("src/content/source-reader.js")), "manifest injects the external source reader");
+assert(manifest.content_scripts.some((item) => item.matches?.includes("https://www.github.com/*")), "source reader injects on www GitHub");
+assert(manifest.content_scripts.some((item) => item.matches?.includes("https://youtube.com/*")), "source reader injects on YouTube without www");
+const sourceMatches = manifest.content_scripts.find((item) => item.js?.includes("src/content/source-reader.js"))?.matches || [];
+assert(sourceMatches.every((pattern) => manifest.host_permissions.includes(pattern)), "every source reader match also has host permission");
+assert(sidepanel.includes("mobile"), "side panel treats mobile X hosts as X pages");
 assert(sidepanelHtml.includes('class="metric-row"'), "side panel shows metrics as chips");
 assert(sidepanelHtml.includes('class="segmented"'), "side panel uses segmented controls");
 assert(sidepanelCss.includes(".busy-progress"), "generation overlay uses a Material progress indicator");
@@ -175,6 +226,7 @@ assert(sidepanel.includes("bindFoldPreviewLayout"), "opening fold preview refits
 assert(sidepanelHtml.includes('id="draftMedia"'), "recreate can show a generated image");
 assert(sidepanelHtml.includes('id="imageCount"'), "recreate can choose how many images to generate");
 assert(sidepanelHtml.includes('value="0">无</option>'), "recreate can skip image generation");
+assert(sidepanelHtml.includes('value="1" selected'), "recreate defaults to a single image");
 assert(sidepanel.includes("xops.imageCount"), "recreate remembers the image count setting");
 assert(sidepanel.includes("selectedImageCount"), "recreate reads the requested image count");
 assert(sidepanel.includes("draftImagesForPublish"), "publish sends generated images with the draft");
@@ -216,8 +268,13 @@ assert(llm.includes("spec?.aspectRatio") && llm.includes("spec.width"), "image g
 assert(xImageSpec(1).aspectRatio === "16:9" && xImageSpec(1).width === 1600, "single X image uses 1600x900 16:9");
 assert(xImageSpec(4).aspectRatio === "1:1", "multi-image X posts use square carousel slides");
 assert(xImageSpec(1, { pageKind: "article" }).aspectRatio === "16:9", "article-source images stay inside the post display range");
-const imagePlan = parseImagePlan("总调：quiet lab light\n第1张：chip on a dark bench\n第2张：cable detail\n替代文本：实验台上的芯片", 2);
-assert(imagePlan.shots.length === 2 && imagePlan.alt.includes("芯片"), "image plan parser reads series shots and alt text");
+assert(xImageSpec(1, { sourceKind: "juejin" }).role === "article-source-post", "long-form external articles keep the post image spec");
+assert(composeXImagePrompt({ shot: "A printed README on a wooden desk", series: "desk light", draft: "React", context: { sourceKind: "github" }, count: 1, index: 0 }).includes("Do not draw code screenshots"), "repository images stay on the real artifact instead of code screenshots");
+assert(classifyImageIntent("一段参考音频就能克隆声音", { sourceKind: "github" }).id === "pipeline-diagram", "GitHub posts default to a pipeline diagram");
+assert(classifyImageIntent("旧方案太慢，新流程三步就能跑完").id === "old-vs-new", "comparison posts use an old-way vs new-way frame");
+assert(classifyImageIntent("转化率从 2% 升到 11%").id === "before-after", "result posts use a before-and-after frame");
+const imagePlan = parseImagePlan("类型：pipeline diagram\n总调：quiet lab light\n第1张：chip on a dark bench\n第2张：cable detail\n替代文本：实验台上的芯片", 2);
+assert(imagePlan.shots.length === 2 && imagePlan.alt.includes("芯片") && imagePlan.type.includes("pipeline"), "image plan parser reads series shots and alt text");
 const composed = composeXImagePrompt({
   shot: imagePlan.shots[0],
   series: imagePlan.series,
@@ -227,7 +284,8 @@ const composed = composeXImagePrompt({
   index: 0,
   spec: xImageSpec(2),
 });
-assert(composed.includes("No text"), "composed image prompt bans on-image text");
+assert(composed.includes("No readable text"), "composed image prompt bans on-image text");
+assert(composed.includes("fake dashboards"), "composed image prompt refuses fabricated proof screenshots");
 assert(composed.includes("central 80"), "multi-image prompt keeps the subject centered for X carousel crops");
 assert(composed.includes("Cursor"), "composed image prompt keeps post anchors");
 assert(!composed.includes("先看评论再决定回什么"), "raw draft wording is not sent to the image model");
@@ -257,6 +315,8 @@ assert(!idiomPrompt.includes("香槟") && !idiomPrompt.includes("吃瓜"), "imag
 assert(idiomPrompt.includes("champagne"), "image prompt forbids literal idiom illustrations");
 assert(buildMessages({ action: "imagePrompt", settings: {}, context: { selection: "薪酬流出" } }).some((item) => item.content.includes("不要默认改成笔记本")), "image prompt instructions reject generic gadget scenes");
 assert(buildMessages({ action: "imagePrompt", settings: {}, context: { selection: "开香槟" } }).some((item) => item.content.includes("不要把成语和口头禅画成实物")), "image prompt instructions reject literal idiom pictures");
+assert(buildMessages({ action: "imagePrompt", settings: {}, context: { selection: "三步安装", imageCount: 1 } }).some((item) => item.content.includes("图必须服务主张") && item.content.includes("推荐配图类型：pipeline diagram")), "image prompt matches the picture type to the post claim");
+assert(buildMessages({ action: "imagePrompt", settings: {}, context: { selection: "先看证据链" } }).some((item) => item.content.includes("不要生成假的数据看板")), "image prompt instructions refuse fake proof screenshots");
 assert(composed.length <= 1500, "composed image prompt stays within the MiniMax limit");
 assert(clipPrompt("x".repeat(1800)).length <= 1500, "long image prompts are clipped to 1500 characters");
 assert(visualAnchors("看 GPT-6.3 和 Cursor").includes("Cursor"), "image anchors keep product names");
@@ -268,6 +328,7 @@ const imagePromptMessages = buildMessages({
 assert(imagePromptMessages[1].content.includes("科技"), "image prompt task asks for a technology visual");
 assert(imagePromptMessages[1].content.includes("配图张数：2"), "image prompt task receives the requested image count");
 assert(sidepanel.includes("composeXImagePrompt"), "recreate composes an X-ready image prompt before generation");
+assert(readFileSync(new URL("../src/lib/llm.js", import.meta.url), "utf8").includes("AbortSignal.timeout(120000)"), "model calls time out instead of locking the side panel forever");
 assert(sidepanel.includes("parseImagePlan"), "recreate parses a multi-shot image plan");
 assert(detectSourceKind("https://mp.weixin.qq.com/s/demo") === "wechat", "WeChat article URLs are recognized");
 assert(detectSourceKind("https://github.com/owner/repo") === "github", "GitHub URLs are recognized");
@@ -276,10 +337,27 @@ assert(detectSourceKind("https://example.com/post") === "web", "ordinary article
 assert(parseRepoUrl("https://gitlab.com/group/proj/-/blob/main/README.md", "gitlab.com").kind === "file", "GitLab file URLs expose the file path");
 assert(parseGithubUrl("https://github.com/owner/repo/blob/main/src/app.js").kind === "file", "GitHub file URLs expose the file path");
 assert(parseGithubUrl("https://github.com/owner/repo/issues/12").number === "12", "GitHub issue URLs expose the issue number");
+assert(parseGithubUrl("https://github.com/owner/repo/releases/tag/v1.2.3")?.kind === "release", "GitHub release tag URLs are parsed");
+assert(parseGithubUrl("https://github.com/owner/repo/discussions/8")?.kind === "discussion", "GitHub discussion URLs are parsed");
+assert(parseGithubUrl("https://github.com/owner/repo/wiki/Home")?.kind === "wiki", "GitHub wiki URLs are parsed");
+assert(parseRepoUrl("https://gitlab.com/owner/repo/-/releases/v1.2.3", "gitlab.com")?.kind === "release", "GitLab release URLs are parsed");
+assert(sourceReader.includes("github-release") && sourceReader.includes("releaseNotes"), "source reader reads GitHub release notes");
 assert(clipSourceText("a".repeat(20), 8).includes("后文已截断"), "long source text is clipped before prompting");
-assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "wechat", tweetText: "文章" } }).some((item) => item.content.includes("保留原文链接")), "WeChat recreate asks for an X rewrite with the source link");
-assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "github", tweetText: "README" } }).some((item) => item.content.includes("讲成可发布的 X 内容")), "GitHub recreate turns source material into an X post");
+assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "wechat", tweetText: "文章" } }).some((item) => item.content.includes("保留来源链接")), "WeChat recreate asks for an X rewrite with the source link");
+assert(githubOpenSourceUrl("https://github.com/x-half/voice-clone-tts/blob/main/README.md") === "https://github.com/x-half/voice-clone-tts", "GitHub open-source URL collapses file pages to the repo");
+assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "github", url: "https://github.com/x-half/voice-clone-tts", tweetText: "README" } }).some((item) => item.content.includes("清单体") && item.content.includes("开源地址：https://github.com/x-half/voice-clone-tts")), "GitHub recreate asks for an X tweet with a list body and open-source footer");
+assert(ensureGithubTweetDraft("一段参考音频就能克隆声音。\n\nhttps://github.com/x-half/voice-clone-tts", { sourceKind: "github", url: "https://github.com/x-half/voice-clone-tts" }).endsWith("开源地址：https://github.com/x-half/voice-clone-tts"), "GitHub drafts always end with the open-source address");
+assert(localPublishCheck("能克隆声音。\n- 一段参考音频\n- 自备 clip\n\n开源地址：https://github.com/x-half/voice-clone-tts", { sourceKind: "github", url: "https://github.com/x-half/voice-clone-tts", tweetText: "README 很长而且完全不同" }).issues.every((item) => !item.includes("最后一行") && !item.includes("来源链接")), "GitHub drafts with a list and footer pass the source checks");
+assert(localPublishCheck("能克隆声音。", { sourceKind: "github", url: "https://github.com/x-half/voice-clone-tts", tweetText: "README 很长而且完全不同" }).issues.some((item) => item.includes("最后一行")), "GitHub drafts without the open-source footer are flagged");
 assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "zhihu", tweetText: "回答" } }).some((item) => item.content.includes("保留原文链接")), "external recreate keeps the source link");
+assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "npm", tweetText: "react" } }).some((item) => item.content.includes("软件包或模型材料")), "package pages are explained as X posts rather than rewritten as articles");
+assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "arxiv", tweetText: "摘要" } }).some((item) => item.content.includes("不要假装读过摘要之外")), "arXiv rewrites stay within the visible abstract");
+assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "arxiv", pageKind: "arxiv-html", tweetText: "正文" } }).some((item) => item.content.includes("HTML 页可见")), "arXiv HTML pages can use the visible paper text");
+assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "wechat", tweetText: "正文" } }).some((item) => item.content.includes("不补写未出现的结论")), "WeChat rewrites stay inside the visible article");
+assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "stackoverflow", tweetText: "问题" } }).some((item) => item.content.includes("不要编造未出现的结论")), "discussion pages do not invent missing answers");
+assert(buildMessages({ action: "keywords", settings: {}, context: { sourceKind: "arxiv", tweetText: "Transformer" } }).some((item) => item.content.includes("不要搜平台名本身")), "keyword search follows the material topic rather than the source platform");
+assert(sourceReader.includes("octet-stream"), "binary repository files are not treated as readable source text");
+assert(sourceReader.includes("AbortSignal.timeout(8000)"), "repository file reads time out instead of blocking the side panel");
 const options = readFileSync(new URL("../src/options/options.js", import.meta.url), "utf8");
 assert(!options.includes("innerHTML"), "options page does not assign innerHTML");
 

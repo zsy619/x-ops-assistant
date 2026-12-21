@@ -2,19 +2,28 @@ export async function chatCompletion(settings, messages) {
   assertSettings(settings);
 
   const endpoint = joinUrl(normalizeBaseUrl(settings.baseUrl), "/chat/completions");
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${settings.apiKey}`,
-    },
-    body: JSON.stringify({
-      model: settings.model,
-      temperature: Number(settings.temperature) || 0.7,
-      messages,
-      stream: true,
-    }),
-  });
+  let response;
+  try {
+    response = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${settings.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: settings.model,
+        temperature: Number(settings.temperature) || 0.7,
+        messages,
+        stream: true,
+      }),
+      signal: AbortSignal.timeout(120000),
+    });
+  } catch (error) {
+    if (error?.name === "TimeoutError" || error?.name === "AbortError") {
+      throw new Error("大模型接口超过 2 分钟没有返回。请检查网络、模型名，或稍后再试。");
+    }
+    throw error;
+  }
 
   if (!response.ok) {
     const raw = await response.text();
@@ -49,6 +58,7 @@ async function generateMiniMaxImage(settings, baseUrl, prompt, count, spec) {
       "Content-Type": "application/json",
       Authorization: `Bearer ${settings.apiKey}`,
     },
+    signal: AbortSignal.timeout(120000),
     body: JSON.stringify({
       model: "image-01",
       prompt: prompt.slice(0, 1500),
@@ -89,6 +99,7 @@ async function generateOpenAiImage(settings, baseUrl, prompt, count, spec) {
         "Content-Type": "application/json",
         Authorization: `Bearer ${settings.apiKey}`,
       },
+      signal: AbortSignal.timeout(120000),
       body: JSON.stringify({
         model,
         prompt: prompt.slice(0, 1500),

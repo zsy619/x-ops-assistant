@@ -1,4 +1,5 @@
 import { xWeightedLength } from "./drafts.js";
+import { githubOpenSourceUrl } from "./source.js";
 
 const ABSOLUTE_WORDS = ["一定", "绝对", "必须", "永远", "百分之百", "史上最", "毫无疑问", "all", "never", "always"];
 const CTA_WORDS = ["关注", "转发", "点赞", "评论", "私信", "链接", "订阅"];
@@ -13,6 +14,9 @@ export const PAGE_KIND_LABEL = {
   "github-file": "GitHub 文件",
   "github-issue": "GitHub Issue",
   "github-pr": "GitHub PR",
+  "github-release": "GitHub Release",
+  "github-discussion": "GitHub Discussion",
+  "github-wiki": "GitHub Wiki",
   zhihu: "知乎",
   "zhihu-article": "知乎文章",
   "zhihu-answer": "知乎回答",
@@ -23,12 +27,17 @@ export const PAGE_KIND_LABEL = {
   medium: "Medium",
   substack: "Substack",
   arxiv: "arXiv",
+  "arxiv-html": "arXiv HTML",
   huggingface: "Hugging Face",
   gitlab: "GitLab",
   "gitlab-readme": "GitLab README",
   "gitlab-file": "GitLab 文件",
   "gitlab-issue": "GitLab Issue",
   "gitlab-pr": "GitLab MR",
+  "gitlab-release": "GitLab Release",
+  "gitlab-wiki": "GitLab Wiki",
+  "gitee-wiki": "Gitee Wiki",
+  "gitee-release": "Gitee Release",
   gitee: "Gitee",
   "gitee-readme": "Gitee README",
   "gitee-file": "Gitee 文件",
@@ -182,6 +191,38 @@ export function draftLengthAdvice(text, postLimit = 280) {
   return { weighted, limit, isThread, lateMentions, advice };
 }
 
+export function ensureGithubTweetDraft(text, context = {}) {
+  if ((context.sourceKind || "") !== "github") return String(text || "").trim();
+  const url = githubOpenSourceUrl(context.tweetUrl || context.url || "") || String(context.tweetUrl || context.url || "").trim();
+  if (!url) return String(text || "").trim();
+  const footer = `开源地址：${url}`;
+  let draft = String(text || "")
+    .replace(/^```(?:[\w-]+)?\s*/, "")
+    .replace(/\s*```$/, "")
+    .trim();
+  const kept = [];
+  for (const line of draft.split("\n")) {
+    const trimmed = line.trim();
+    if (/^开源地址[:：]/.test(trimmed)) continue;
+    if (trimmed === url || trimmed === `${url}/` || trimmed === url.replace(/^https?:\/\//, "")) continue;
+    kept.push(line);
+  }
+  draft = kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  return draft ? `${draft}\n\n${footer}` : footer;
+}
+
+function draftKeepsSource(draft, sourceUrl) {
+  const bare = sourceUrl.replace(/^https?:\/\//, "").replace(/\/$/, "");
+  if (draft.includes(sourceUrl) || draft.includes(bare)) return true;
+  try {
+    const parsed = new URL(sourceUrl);
+    const path = `${parsed.host}${parsed.pathname}`.replace(/\/$/, "");
+    return Boolean(path && path.length > 8 && draft.includes(path));
+  } catch {
+    return false;
+  }
+}
+
 export function localPublishCheck(text, context = {}) {
   const draft = String(text || "").trim();
   const issues = [];
@@ -193,7 +234,20 @@ export function localPublishCheck(text, context = {}) {
     issues.push("出现绝对化措辞，建议改成可核实的判断。");
   }
   if (context.tweetText && overlapRatio(draft, context.tweetText) > 0.72) {
-    issues.push("和当前帖高度重复，发出去会像复读。");
+    issues.push(context.sourceKind && context.sourceKind !== "x" ? "和原材料高度重复，发出去会像洗稿。" : "和当前帖高度重复，发出去会像复读。");
+  }
+  const sourceUrl = String(context.tweetUrl || context.url || "").trim();
+  const githubUrl = context.sourceKind === "github" ? githubOpenSourceUrl(sourceUrl) || sourceUrl : "";
+  if (draft && context.sourceKind === "github") {
+    const last = draft.split("\n").map((line) => line.trim()).filter(Boolean).at(-1) || "";
+    if (!/^开源地址[:：]\s*\S+/.test(last) || (githubUrl && !draftKeepsSource(last, githubUrl))) {
+      issues.push("GitHub 草稿最后一行必须写成「开源地址：」加仓库链接。");
+    }
+    if (!/(?:^|\n)\s*[-•*]\s+\S/.test(draft)) {
+      issues.push("GitHub 草稿中间最好用清单体列出提取到的要点。");
+    }
+  } else if (draft && context.sourceKind && context.sourceKind !== "x" && sourceUrl && !draftKeepsSource(draft, sourceUrl)) {
+    issues.push("外部材料改写后应保留来源链接，方便读者核对。");
   }
   const replyHit = (context.replies || []).find((item) => overlapRatio(draft, item.text) > 0.72);
   if (replyHit) issues.push("和已有评论高度重复。");
@@ -217,7 +271,10 @@ export function localPublishCheck(text, context = {}) {
   if (/优惠|折扣|购买|下单|联盟|推广码/.test(draft) && !/广告|合作|推广|利益|赞助/.test(draft)) {
     issues.push("草稿像带货或合作内容，请补利益披露。");
   }
-  if (entities.urls.length && draft.length > 40) {
+  const githubFooterOnly = context.sourceKind === "github"
+    && /(?:^|\n)\s*开源地址[:：]\s*\S+\s*$/.test(draft)
+    && entities.urls.length <= 1;
+  if (entities.urls.length && draft.length > 40 && !githubFooterOnly) {
     issues.push("正文外链可能打断阅读。可用「拆到一楼」生成主帖和一楼草稿。");
   }
   if (draft) {
@@ -250,7 +307,7 @@ export function localPublishCheck(text, context = {}) {
     }
   }
   issues.push(...length.advice);
-  if (!CTA_WORDS.some((word) => draft.includes(word)) && draft.length > 40) {
+  if (!CTA_WORDS.some((word) => draft.includes(word)) && !/开源地址[:：]/.test(draft) && draft.length > 40) {
     issues.push("没有明确下一步，读者可能不知道看完做什么。");
   }
   if (context.sensitive) issues.push("当前帖有敏感媒体标记，评论或引用前先确认是否适合公开讨论。");

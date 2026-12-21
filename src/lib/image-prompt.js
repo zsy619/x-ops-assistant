@@ -1,20 +1,53 @@
 export const X_IMAGE_PROMPT_LIMIT = 1500;
 
 const TECH_AESTHETIC =
-  "Calm editorial photo, one factual subject, real materials, soft key light, graphite and cool white, readable at phone size.";
+  "One claim, one picture. High contrast, large shapes, readable in one second at phone timeline size.";
 
 const IMAGE_EXCLUSIONS =
-  "No text, letters, numbers, logos, watermarks, UI, charts, neon city, glowing brain, robot handshake, fake screens, or real faces.";
+  "No readable text, letters, numbers, logos, watermarks, fake dashboards, fake terminals, fake chats, fake X screenshots, invented charts, neon city, glowing brain, robot handshake, or real faces.";
 
 const IDIOM_GUARD =
   "Show the factual event only. Do not draw idiom props such as champagne, popcorn, gossip crowds, or face-slapping.";
 
 const SHOT_VARIATIONS = [
-  "wide establishing view of the same story scene",
-  "closer detail of the main object from this post",
-  "working context around the same subject from a different camera angle",
-  "supporting artifact from the same story, quieter composition",
+  "same claim, opening state or first step",
+  "same claim, the turning detail",
+  "same claim, after state or result",
+  "same claim, leftover constraint or next step",
 ];
+
+const IMAGE_TYPES = {
+  "before-after": {
+    intent: "proof",
+    label: "before / after",
+    guidance: "Show a clear before-and-after of the factual result. No invented numbers or fake dashboards.",
+  },
+  "pipeline-diagram": {
+    intent: "saves",
+    label: "pipeline diagram",
+    guidance: "Show a simple 3 to 5 step unlabeled pipeline of the actual method. Large shapes, one direction.",
+  },
+  "system-map": {
+    intent: "saves",
+    label: "system map",
+    guidance: "Show a compact unlabeled map of the real parts and how they connect. No fake architecture labels.",
+  },
+  "cheat-sheet": {
+    intent: "saves",
+    label: "one-page cheat sheet",
+    guidance: "Show a dense one-page layout of unlabeled blocks that stand for the list. No readable words.",
+  },
+  "old-vs-new": {
+    intent: "replies",
+    label: "old way vs new way",
+    guidance: "Split the frame into the old habit and the new habit. No ranking labels or fake scores.",
+  },
+  "physical-artifact": {
+    intent: "reach",
+    label: "physical artifact",
+    guidance: "One factual object or scene from the post, large and centered, readable in one second.",
+  },
+};
 
 const GENERIC_TECH_FALLBACK =
   "Do not swap in an unrelated laptop, phone, chip, server rack, elevator, metal door, or empty lab.";
@@ -36,7 +69,7 @@ const IDIOM_PATTERNS = [
 
 export function xImageSpec(count = 1, context = {}) {
   const total = Math.min(4, Math.max(1, Number(count) || 1));
-  const articleSource = context?.pageKind === "article";
+  const articleSource = context?.pageKind === "article" || ["wechat", "zhihu", "juejin", "medium", "substack", "cnblogs", "csdn"].includes(context?.sourceKind);
   if (total === 1) {
     return {
       count: 1,
@@ -93,6 +126,7 @@ export function parseImagePlan(raw, count = 1) {
   const text = String(raw || "").trim();
   const total = Math.min(4, Math.max(1, Number(count) || 1));
   const series = matchLabeledLine(text, /^(?:总调|SERIES|Series)\s*[:：]\s*(.+)$/im);
+  const type = matchLabeledLine(text, /^(?:类型|TYPE|Type)\s*[:：]\s*(.+)$/im);
   const alt = matchLabeledLine(text, /^(?:替代文本|ALT|Alt)\s*[:：]\s*(.+)$/im);
   const shots = [];
   for (let index = 1; index <= total; index += 1) {
@@ -104,7 +138,7 @@ export function parseImagePlan(raw, count = 1) {
   }
   if (!shots.length && text) {
     const cleaned = sanitizeImagePrompt(
-      text.replace(/^(?:总调|替代文本|SERIES|ALT|Series|Alt)\s*[:：].*$/gim, "")
+      text.replace(/^(?:类型|总调|替代文本|TYPE|SERIES|ALT|Type|Series|Alt)\s*[:：].*$/gim, "")
     );
     if (cleaned) shots.push(cleaned);
   }
@@ -113,10 +147,36 @@ export function parseImagePlan(raw, count = 1) {
   }
   return {
     series: sanitizeImagePrompt(series) || defaultSeries(),
+    type: sanitizeImagePrompt(type),
     shots: shots.slice(0, total),
     alt: sanitizeImagePrompt(alt),
     raw: text,
   };
+}
+
+export function classifyImageIntent(draft = "", context = {}) {
+  const text = `${draft}\n${context.tweetText || ""}\n${context.pageTitle || ""}\n${context.pageText || ""}`;
+  const source = context.sourceKind || "";
+  if (/对比|对照|取代|不如|旧方案|\bvs\.?\b|versus/i.test(text)) {
+    return imageType("old-vs-new");
+  }
+  if (/之前|之后|前后|before|after/i.test(text)) {
+    return imageType("before-after");
+  }
+  if (/数据|实测|增长|下降|benchmark|转化|浏览|证明/i.test(text) || /\d+\s*%/.test(text)) {
+    return imageType("before-after");
+  }
+  if (/清单|对照表|cheat/i.test(text)) {
+    return imageType("cheat-sheet");
+  }
+  if (
+    /步骤|流程|怎么|如何|教程|指南|用法|安装|pipeline|workflow/i.test(text) ||
+    ["github", "gitlab", "gitee", "npm", "pypi", "huggingface"].includes(source)
+  ) {
+    return imageType("pipeline-diagram");
+  }
+  if (source === "arxiv") return imageType("system-map");
+  return imageType("physical-artifact");
 }
 
 export function visualAnchors(draft = "", context = {}) {
@@ -138,14 +198,17 @@ export function semanticBrief(draft = "", context = {}) {
   return brief.slice(0, 220);
 }
 
-export function composeXImagePrompt({ shot, series, draft, context, count, index, spec }) {
+export function composeXImagePrompt({ shot, series, draft, context, count, index, spec, type }) {
   const frame = spec || xImageSpec(count, context);
   const anchors = visualAnchors(draft, context);
+  const pick = resolveImageType(type, draft, context);
   const parts = [
     sanitizeImagePrompt(shot),
     `Image ${Number(index) + 1}/${frame.count}. ${frame.crop} ${frame.width}x${frame.height}.`,
+    `Match the image to the claim. Preferred type: ${pick.label}. ${pick.guidance}`,
     IDIOM_GUARD,
     GENERIC_TECH_FALLBACK,
+    sourceSceneHint(context),
     IMAGE_EXCLUSIONS,
     sanitizeImagePrompt(series) || defaultSeries(),
     TECH_AESTHETIC,
@@ -164,8 +227,22 @@ export function clipPrompt(text, limit = X_IMAGE_PROMPT_LIMIT) {
 }
 
 export function fallbackImageAlt(draft, count = 1) {
-  const brief = stripIdioms(String(draft || "当前帖配图")).replace(/\s+/g, " ").slice(0, 36);
+  const brief = stripIdioms(String(draft || "当前材料配图")).replace(/\s+/g, " ").slice(0, 36);
   return Number(count) > 1 ? `一组对应正文事实的配图：${brief}` : `对应正文事实的配图：${brief}`;
+}
+
+function sourceSceneHint(context = {}) {
+  const source = context?.sourceKind || "";
+  if (["github", "gitlab", "gitee", "npm", "pypi", "huggingface"].includes(source)) {
+    return "Show the real workflow or artifact this software or model is about. Do not draw code screenshots, terminals, or generic server rooms.";
+  }
+  if (source === "arxiv") {
+    return "Show the physical subject or a simple unlabeled system map of the paper. Do not draw equation boards or generic lab stock.";
+  }
+  if (["bilibili", "youtube"].includes(source)) {
+    return "Show the visible subject named by the video title or description. Do not draw a generic video player.";
+  }
+  return "";
 }
 
 function defaultSeries() {
@@ -174,6 +251,18 @@ function defaultSeries() {
 
 function varyShot(base, index) {
   return `${sanitizeImagePrompt(base)}. Same visual system, ${SHOT_VARIATIONS[index % SHOT_VARIATIONS.length]}.`;
+}
+
+function imageType(id) {
+  return { id, ...IMAGE_TYPES[id] };
+}
+
+function resolveImageType(type, draft, context) {
+  const needle = String(type || "").toLowerCase();
+  const matched = Object.entries(IMAGE_TYPES).find(
+    ([id, item]) => needle.includes(id) || needle.includes(item.label)
+  );
+  return matched ? imageType(matched[0]) : classifyImageIntent(draft, context);
 }
 
 function matchLabeledLine(text, pattern) {

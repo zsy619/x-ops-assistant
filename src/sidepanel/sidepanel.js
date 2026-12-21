@@ -1,6 +1,7 @@
 import { PROVIDER_PRESETS } from "../lib/defaults.js";
 import { chatCompletion, generateImage } from "../lib/llm.js";
 import {
+  classifyImageIntent,
   composeXImagePrompt,
   fallbackImageAlt,
   parseImagePlan,
@@ -22,6 +23,7 @@ import {
   classifyMention,
   conversationSearchQuery,
   draftLengthAdvice,
+  ensureGithubTweetDraft,
   engagementSnapshot,
   extractEntities,
   filterReplies,
@@ -55,7 +57,7 @@ import {
 const VIEW_HINTS = {
   post: "改写后确认，再发送改写。",
   replies: "选一条评论草稿，确认后再发送。",
-  similar: "可多选标签组合查询。搜索会新开结果页，当前帖不会被带走。",
+  similar: "可多选标签组合查询。搜索会新开结果页，当前材料不会被带走。",
   library: "素材可放进草稿，再复制或入库。",
   ops: "先本地检查，再决定要不要生成或发送。",
 };
@@ -75,6 +77,11 @@ const X_ONLY_BUTTON_IDS = [
   "openAuthorBtn",
   "copyProfileBtn",
   "openRepostSourceBtn",
+  "authorSearchBtn",
+  "quoteSearchBtn",
+  "conversationSearchBtn",
+  "quoteBtn",
+  "mentionScanBtn",
 ];
 
 const PAGE_GATED_BUTTON_IDS = [
@@ -82,6 +89,7 @@ const PAGE_GATED_BUTTON_IDS = [
   "recreateBtn",
   "bookmarkBtn",
   "genReplyBtn",
+  "mentionScanBtn",
   "keywordBtn",
   "copyLinkBtn",
   "openAuthorBtn",
@@ -100,6 +108,7 @@ const PAGE_GATED_BUTTON_IDS = [
   "quoteSearchBtn",
   "conversationSearchBtn",
   "compareDraftBtn",
+  "saveSourceBtn",
   "watchBtn",
   "extractBtn",
   "shareBtn",
@@ -168,6 +177,7 @@ const els = {
   metrics: document.getElementById("metrics"),
   contextBody: document.getElementById("contextBody"),
   bookmarkBtn: document.getElementById("bookmarkBtn"),
+  saveSourceBtn: document.getElementById("saveSourceBtn"),
   analyzeBtn: document.getElementById("analyzeBtn"),
   recreateBtn: document.getElementById("recreateBtn"),
   actionGrid: document.getElementById("actionGrid"),
@@ -358,6 +368,8 @@ let lockedGenerationContext = null;
 let lockedPostTabId = null;
 let postTabId = null;
 let sourceTabId = null;
+let refreshGeneration = 0;
+let preserveSourceUntil = 0;
 let searchTabId = null;
 let confirmResolver = null;
 let aiKeywords = [];
@@ -382,7 +394,7 @@ let draftImageState = null;
 let imagePreviewIndex = 0;
 const previewMode = !globalThis.chrome?.runtime?.sendMessage;
 const CHECKLIST_ITEMS = [
-  ["read", "读完当前帖和评论"],
+  ["read", "读完当前材料和评论"],
   ["engage", "看过互动率和实体"],
   ["draft", "写出并本地检查草稿"],
   ["search", "搜过同类帖"],
@@ -429,6 +441,8 @@ async function init() {
     if (isContentLocked()) return;
     const tabId = sender.tab?.id;
     const payload = message.payload || {};
+    if (tabId && sender.tab?.active === false) return;
+    if (shouldPreserveSource() && (payload.sourceKind === "x" || isXUrl(payload.url))) return;
     if (payload.pageKind === "search" && tabId) {
       searchTabId = tabId;
       if (payload.searchResults?.length) {
@@ -437,7 +451,7 @@ async function init() {
       }
       if (payload.query && !els.searchInput.value) els.searchInput.value = payload.query;
       updateBackToPost();
-      if (postTabId && tabId !== postTabId) return;
+      if ((currentContext?.sourceKind && currentContext.sourceKind !== "x") || (postTabId && tabId !== postTabId)) return;
     }
     if (payload.sourceKind && payload.sourceKind !== "x") {
       if (sourceTabId && tabId && tabId !== sourceTabId) return;
@@ -453,13 +467,34 @@ async function init() {
     if (!payload.tweetText && currentContext?.tweetText && samePageContext(payload, currentContext)) return;
     applyContext(payload);
   });
-  chrome.tabs.onActivated.addListener(() => {
+  chrome.tabs.onActivated.addListener((info) => {
     if (isContentLocked()) return;
+    if (shouldPreserveSource()) {
+      chrome.tabs.get(info.tabId).then((tab) => {
+        if (!tab?.id || isXUrl(tab.url)) return;
+        refreshContext().catch(() => {});
+      }).catch(() => {});
+      return;
+    }
+    if (searchTabId && info?.tabId === searchTabId && currentContext?.sourceKind && currentContext.sourceKind !== "x") return;
     refreshContext().catch(() => {});
   });
   chrome.tabs.onUpdated.addListener((tabId, info) => {
     if (isContentLocked()) return;
-    if (info.status === "complete" && (tabId === postTabId || tabId === sourceTabId || tabId === searchTabId)) {
+    if (info.status !== "complete") return;
+    if (shouldPreserveSource()) {
+      chrome.tabs.get(tabId).then((tab) => {
+        if (!tab?.id || isXUrl(tab.url)) return;
+        if (!tab.active && tabId !== sourceTabId) return;
+        refreshContext().catch(() => {});
+      }).catch(() => {});
+      return;
+    }
+    if (tabId === searchTabId && currentContext?.sourceKind && currentContext.sourceKind !== "x") {
+      reloadSearchResults().catch(() => {});
+      return;
+    }
+    if (tabId === postTabId || tabId === sourceTabId || tabId === searchTabId) {
       refreshContext().catch(() => {});
     }
   });
@@ -527,6 +562,7 @@ function bindWorkspace() {
   });
   els.backToPost.addEventListener("click", () => runSafe(backToPost));
   els.contextBody.addEventListener("click", () => {
+    if (String(window.getSelection?.() || "").trim()) return;
     els.contextBody.classList.toggle("expanded");
   });
   els.reloadLibrary.addEventListener("click", () => runSafe(renderLibrary));
@@ -538,6 +574,7 @@ function bindWorkspace() {
   els.sendPostBtn.addEventListener("click", () => runSafe(() => sendDraft("post")));
   els.saveBtn.addEventListener("click", () => runSafe(saveOutput));
   els.bookmarkBtn.addEventListener("click", () => runSafe(bookmarkCurrent));
+  els.saveSourceBtn?.addEventListener("click", () => runSafe(saveCurrentMaterial));
   els.analyzeBtn.addEventListener("click", () => runSafe(() => generate("analyze")));
   els.recreateBtn.addEventListener("click", () => runSafe(() => generate("recreate")));
   els.genReplyBtn.addEventListener("click", () => runSafe(() => generate("reply")));
@@ -871,7 +908,7 @@ function applyTheme(mode) {
 }
 
 function showVersion() {
-  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.15.0";
+  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.15.1";
   if (els.appVersion) els.appVersion.textContent = `v${version}`;
 }
 
@@ -1088,7 +1125,14 @@ function bindTabs() {
 }
 
 function updateViewChrome(view) {
-  if (!els.hint.dataset.locked) els.hint.textContent = VIEW_HINTS[view] || VIEW_HINTS.post;
+  if (!els.hint.dataset.locked) {
+    const external = currentContext?.sourceKind && currentContext.sourceKind !== "x";
+    els.hint.textContent = external && view === "post"
+      ? "先把当前材料改写成 X 草稿，确认后再填入发帖框。"
+      : external && view === "replies"
+        ? "外部材料不能直接发评论。请先改写成 X 草稿。"
+        : VIEW_HINTS[view] || VIEW_HINTS.post;
+  }
   els.output.placeholder = view === "replies"
     ? "评论草稿会出现在这里。你可以改完再发送。"
     : "生成结果会出现在这里。你可以改完再发送。";
@@ -1136,27 +1180,37 @@ async function persistWritingPrefs() {
 
 async function refreshContext(options = {}) {
   if (isContentLocked()) return;
+  const generation = ++refreshGeneration;
   try {
     const tab = await getRefreshTab();
-    if (isContentLocked()) return;
+    if (generation !== refreshGeneration || isContentLocked()) return;
     if (!tab?.id) throw new Error("没有找到可读取的标签页。请先打开 X、公众号、GitHub 或其他来源页。");
     await ensureSourceAccess(tab, options.interactive);
     const response = await sendToTab(tab.id, { type: "GET_PAGE_CONTEXT" });
-    if (isContentLocked()) return;
+    if (generation !== refreshGeneration || isContentLocked()) return;
     if (!response?.ok) throw new Error(response?.error || "当前页还不能读取。");
     const result = normalizePageContext(response.result || {});
     if ((result.pageKind === "status" || result.pageKind === "article" || (result.sourceKind && result.sourceKind !== "x")) && !result.tweetText) {
-      throw new Error(result.readError || "当前页正文还没读到。请等页面加载完，再点刷新。");
+      sourceTabId = tab.id;
+      applyContext(result);
+      setHint(result.readError || "当前页正文还没读到。请等页面加载完，再点刷新。", true);
+      return;
     }
     sourceTabId = tab.id;
     if (result.pageKind === "status" || result.pageKind === "article" || result.sourceKind === "x") postTabId = tab.id;
     applyContext(result);
     els.contextBody.classList.add("expanded");
-    setHint(result.tweetText ? "已读取当前页正文。" : "已读取当前页。");
+    setHint(
+      result.tweetText
+        ? result.sourceKind && result.sourceKind !== "x"
+          ? "已读取当前材料。可以分析、改写或二创成 X 草稿。"
+          : "已读取当前页正文。"
+        : "已读取当前页。"
+    );
     await refreshSearchIfNeeded();
     updateBackToPost();
   } catch (error) {
-    if (isContentLocked()) return;
+    if (generation !== refreshGeneration || isContentLocked()) return;
     applyContext({
       url: "",
       author: "",
@@ -1225,13 +1279,14 @@ async function ensurePageContent() {
 function syncPageActionState() {
   const ready = hasPageContent();
   document.body.dataset.pageReady = ready ? "1" : "0";
-  if (busy) return;
+  if (isContentLocked()) return;
   PAGE_GATED_BUTTON_IDS.forEach((id) => {
     const button = document.getElementById(id);
     if (button) button.disabled = !ready;
   });
   document.querySelectorAll("button[data-action]").forEach((button) => {
-    button.disabled = !ready;
+    const commentOnly = ["quote", "digest", "faq", "dissent", "facts"].includes(button.dataset.action);
+    button.disabled = !ready || (commentOnly && !isXSource());
   });
   const draftReady = Boolean(els.output?.value.trim());
   [els.copyBtn, els.saveBtn].forEach((button) => {
@@ -1252,11 +1307,21 @@ function isXSource(context = currentContext) {
   return !context?.sourceKind || context.sourceKind === "x";
 }
 
+function holdSourceWhileOpeningX() {
+  if (currentContext?.sourceKind && currentContext.sourceKind !== "x") preserveSourceUntil = Date.now() + 12000;
+}
+
+function shouldPreserveSource() {
+  return Date.now() < preserveSourceUntil && currentContext?.sourceKind && currentContext.sourceKind !== "x";
+}
+
 function applyContext(context) {
   if (isContentLocked()) return;
   currentContext = normalizePageContext(context || {});
   renderContext(currentContext);
   syncPageActionState();
+  updateBackToPost();
+  updateViewChrome(document.body.dataset.view || "post");
   renderReplies(currentContext.replies || []);
   renderVisiblePosts(currentContext.visiblePosts || []);
   const nextKey = makeKeywordCacheKey(currentContext);
@@ -1287,18 +1352,23 @@ function makeKeywordCacheKey(context = currentContext) {
 
 function renderContext(context) {
   const kind = PAGE_KIND_LABEL[context.pageKind] || "";
-  const bits = [context.author || context.handle, kind].filter(Boolean);
+  const bits = [context.author || context.handle, kind, !isXSource(context) ? context.pageTitle : ""].filter(Boolean);
   els.contextMeta.textContent = bits.join(" · ") || "已读取当前页";
   els.contextMeta.title = context.tweetUrl || context.url || "";
   const metrics = context.metrics || {};
   renderMetricChips(pageBodyText(context) ? metrics : null);
   els.bookmarkBtn.textContent = context.bookmarked ? "已收藏" : "收藏";
+  els.bookmarkBtn.hidden = !isXSource(context);
+  if (els.saveSourceBtn) els.saveSourceBtn.hidden = false;
+  if (els.recreateBtn) els.recreateBtn.textContent = isXSource(context) ? "二创" : "改写成 X";
   if (els.likeBtn) els.likeBtn.textContent = context.liked ? "已喜欢" : "喜欢";
   if (els.repostBtn) els.repostBtn.textContent = context.reposted ? "已转发" : "转发";
   const snap = engagementSnapshot(context.metrics || {});
   if (els.engageMeta) {
     els.engageMeta.textContent = !isXSource(context)
-      ? `${PAGE_KIND_LABEL[context.pageKind] || "外部材料"} · 可改写成 X 草稿，不会写回原页面`
+      ? context.readError
+        ? context.readError
+        : `${PAGE_KIND_LABEL[context.pageKind] || "外部材料"} · 可改写成 X 草稿，不会写回原页面${String(pageBodyText(context)).includes("后文已截断") ? " · 正文过长，后文已截断" : ""}`
       : pageBodyText(context)
         ? `互动 ${snap.interactions} · 互动率 ${snap.rateLabel} · 收藏率 ${snap.bookmarkRateLabel} · 回复 ${shareLabel(snap.replies, snap.interactions)} · 转发 ${shareLabel(snap.reposts, snap.interactions)} · 喜欢 ${shareLabel(snap.likes, snap.interactions)}${context.mediaCount ? ` · 媒体 ${context.mediaCount}` : ""}${context.mediaKinds?.includes("gif") ? " · GIF" : ""}${context.cardTitle ? ` · 卡片 ${context.cardTitle}` : ""}`
         : "";
@@ -1309,10 +1379,10 @@ function renderContext(context) {
       ? `较上次记录：评论 ${signed(diff.replyDelta)} · 喜欢 ${signed(diff.likeDelta)} · 转发 ${signed(diff.repostDelta)} · 查看 ${signed(diff.viewDelta)}`
       : "";
   }
-  const emptyHint =
-    context.pageKind === "home" || context.pageKind === "page"
+  const emptyHint = context.readError
+    || (context.pageKind === "home" || context.pageKind === "page"
       ? "当前不在可改写的材料页。请打开 X 帖子、公众号文章，或 GitHub 的 README、文件、Issue、PR 后再刷新。"
-      : PAGE_REQUIRED_HINT;
+      : PAGE_REQUIRED_HINT);
   const body = [
     context.selection ? `选中文本：\n${context.selection}` : "",
     context.profile?.bio ? `简介：${context.profile.bio}` : "",
@@ -1406,7 +1476,7 @@ function renderReplies(replies) {
   const visible = sortReplies(filterReplies(source, replyFilterText), replySortMode === "author" ? "default" : replySortMode);
   els.replyCount.textContent = `${visible.length} / ${replies.length} 条`;
   if (!replies.length) {
-    els.replyList.replaceChildren(metaText("还没有读到评论。打开一条帖子详情后会自动跟踪。"));
+    els.replyList.replaceChildren(metaText(isXSource() ? "还没有读到评论。打开一条帖子详情后会自动跟踪。" : "外部材料没有评论区。请用分析、改写或「改写成 X」。"));
     return;
   }
   if (!visible.length) {
@@ -1436,11 +1506,11 @@ function renderReplies(replies) {
 
 function renderKeywords(keywords, state = "") {
   if (state === "loading") {
-    els.keywordChips.replaceChildren(metaText("正在用 AI 根据当前帖生成搜索标签…"));
+    els.keywordChips.replaceChildren(metaText(isXSource() ? "正在用 AI 根据当前帖生成搜索标签…" : "正在用 AI 根据当前材料生成搜索标签…"));
     return;
   }
   if (!keywords.length) {
-    els.keywordChips.replaceChildren(metaText("打开当前帖后，会用 AI 动态生成可搜索标签。"));
+    els.keywordChips.replaceChildren(metaText("打开来源页后，会用 AI 根据当前材料动态生成可搜索标签。"));
     return;
   }
   els.keywordChips.replaceChildren(
@@ -1496,7 +1566,7 @@ function currentSearchQuery() {
 function renderSearchResults(items) {
   lastSearchResults = items || [];
   if (!items.length) {
-    els.searchList.replaceChildren(metaText("还没有同类帖。先搜索，结果会在新标签页打开，当前帖会留着。"));
+    els.searchList.replaceChildren(metaText("还没有同类帖。先搜索，结果会在新标签页打开，当前材料会留着。"));
     return;
   }
   els.searchList.replaceChildren(
@@ -1522,8 +1592,8 @@ function renderSearchResults(items) {
 async function generate(action) {
   if (isContentLocked()) return;
   if (!(await ensurePageContent())) return;
-  if (action === "reply" && !isXSource()) {
-    setHint("评论草稿只针对 X 帖子。公众号和 GitHub 材料请用改写、分析或二创。", true);
+  if (["reply", "quote", "digest", "faq", "dissent", "facts"].includes(action) && !isXSource()) {
+    setHint("评论相关任务只针对 X 帖子。外部材料请用分析、改写或「改写成 X」。", true);
     return;
   }
   freezeGenerationContent();
@@ -1551,11 +1621,13 @@ async function generate(action) {
       setHint(PAGE_REQUIRED_HINT, true);
       return;
     }
+    const generationContext = buildGenerationContext(action);
     const result = await generateWithModel({
       action,
-      context: buildGenerationContext(action),
+      context: generationContext,
       instruction: lockedGenerationContext?.instruction || els.instruction.value.trim(),
     });
+    const draftText = formatPublishDraft(action, result.text, generationContext);
     if (action === "keywords") {
       const words = parseSearchKeywords(result.text);
       if (!words.length) throw new Error("模型没有返回可用的搜索标签，请点「重新生成」。");
@@ -1569,7 +1641,7 @@ async function generate(action) {
     } else if (action === "reply") {
       renderReplyDrafts(result.text);
     } else {
-      els.output.value = result.text;
+      els.output.value = draftText;
       updateCharCount();
       if (["analyze", "digest", "faq", "dissent", "facts", "risk", "check"].includes(action)) switchTab("ops");
       if (action === "recreate") {
@@ -1577,27 +1649,40 @@ async function generate(action) {
           renderDraftImages(null);
         } else {
           try {
-            await generateDraftImage(result.text);
+            await generateDraftImage(draftText);
           } catch (error) {
             setHint(`草稿已生成，但配图失败：${error.message || error}`, true);
           }
         }
       }
     }
-    await rememberDraftHistory(action, els.output.value || result.text);
+    await rememberDraftHistory(action, els.output.value || draftText);
     await logOp(ACTION_LABELS[action] || action, activeGenerationContext()?.tweetUrl || "");
     els.modelMeta.textContent = result.model || "";
     if (!(action === "recreate" && els.hint.dataset.locked === "1" && /配图失败/.test(els.hint.textContent || ""))) {
+      const sourceCheck = !isXSource() && ["post", "rewrite", "recreate", "thread", "shorten"].includes(action)
+        ? localPublishCheck(draftText, { ...(activeGenerationContext() || {}), postLimit })
+        : null;
+      const sourceNote = sourceCheck?.issues.find((item) => item.includes("来源链接") || item.includes("开源地址") || item.includes("清单体"));
       setHint(
-        action === "analyze"
-          ? "分析已写入草稿区。"
-          : action === "keywords"
-            ? "已用 AI 生成搜索标签。可多选后组合查询。"
-            : action === "recreate"
-              ? selectedImageCount() === 0
-                ? "二创草稿已生成。当前设置为不配图。"
-                : "二创草稿和配图已生成。填入或发送时会把配图插入发帖框。"
-              : "草稿已生成。确认后再填入或发送。"
+        [
+          action === "analyze"
+            ? "分析已写入草稿区。"
+            : action === "keywords"
+              ? "已用 AI 生成搜索标签。可多选后组合查询。"
+              : action === "recreate"
+                ? selectedImageCount() === 0
+                  ? isXSource()
+                    ? "二创草稿已生成。当前设置为不配图。"
+                    : "已改写成 X 草稿。当前设置为不配图。"
+                  : isXSource()
+                    ? "二创草稿和配图已生成。填入或发送时会把配图插入发帖框。"
+                    : "已改写成 X 草稿，并生成配图。填入或发送时会把配图插入发帖框。"
+                : "草稿已生成。确认后再填入或发送。",
+          sourceNote || "",
+        ]
+          .filter(Boolean)
+          .join(" ")
       );
     }
     await refreshSettings();
@@ -1762,6 +1847,13 @@ function activeGenerationContext() {
   return lockedGenerationContext || currentContext || {};
 }
 
+function formatPublishDraft(action, text, context = {}) {
+  if (context?.sourceKind === "github" && ["post", "rewrite", "recreate", "thread", "shorten", "translate", "brand"].includes(action)) {
+    return ensureGithubTweetDraft(text, context);
+  }
+  return String(text || "");
+}
+
 function buildGenerationContext(action) {
   const context = { ...activeGenerationContext() };
   const draft = String(context.draft || els.output.value.trim());
@@ -1785,12 +1877,12 @@ async function ensureAiKeywords() {
     renderKeywords(aiKeywords);
     return;
   }
-  if (!currentContext?.tweetText) {
+  if (!hasPageContent()) {
     renderKeywords([]);
-    setHint("请先打开一条帖子详情，再生成同类搜索标签。", true);
+    setHint("请先读取当前材料，再生成同类搜索标签。", true);
     return;
   }
-  if (busy) return;
+  if (isContentLocked()) return;
   const requestId = ++keywordRequestId;
   renderKeywords([], "loading");
   await generate("keywords");
@@ -1830,9 +1922,10 @@ async function searchSimilar() {
   try {
     await send("SAVE_SEARCH", { query });
     await renderSavedSearches();
-    const result = await send("SEARCH_X", { query, latest: searchTab !== "top" });
+    const keepSource = Boolean(currentContext?.sourceKind && currentContext.sourceKind !== "x");
+    const result = await send("SEARCH_X", { query, latest: searchTab !== "top", active: !keepSource });
     searchTabId = result.tabId;
-    setHint(`已在新标签页搜索：${query}。当前帖还在，可点「回到当前帖」。`);
+    setHint(`已在新标签页搜索：${query}。当前材料还在，可点「${isXSource() ? "回到当前帖" : "打开 X 发帖页"}」。`);
     updateBackToPost();
     await waitForTab(searchTabId);
     await reloadSearchResults();
@@ -1855,7 +1948,7 @@ async function reloadSearchResults() {
         const response = await sendToTab(tab.id, { type: "GET_SEARCH_RESULTS" });
         if (!response?.ok) throw new Error(response?.error || "还不能读取搜索结果。");
         renderSearchResults(response.result || []);
-        setHint(`已读取 ${response.result?.length || 0} 条相关帖。当前帖没有被替换。`);
+        setHint(`已读取 ${response.result?.length || 0} 条相关帖。当前材料没有被替换。`);
         return;
       } catch (error) {
         lastError = error;
@@ -1940,12 +2033,20 @@ async function fillComposer(mode) {
     return;
   }
   try {
-    const tab = await getPostTab();
+    holdSourceWhileOpeningX();
+    const tab = await ensurePublishTab();
     await focusTab(tab.id);
-    const response = await sendComposerPayload(tab.id, {
+    let response = await sendComposerPayload(tab.id, {
       type: "FILL_COMPOSER",
       payload: { text, mode, images },
     });
+    if (response?.ok && !response.result?.filled) {
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      response = await sendComposerPayload(tab.id, {
+        type: "FILL_COMPOSER",
+        payload: { text, mode, images },
+      });
+    }
     if (!response?.ok) throw new Error(response?.error || "填入失败");
     setHint(
       response.result?.filled
@@ -1980,7 +2081,8 @@ async function sendDraft(mode) {
   );
   if (!ok) return;
   try {
-    const tab = await getPostTab();
+    holdSourceWhileOpeningX();
+    const tab = await ensurePublishTab();
     await focusTab(tab.id);
     const response = await sendComposerPayload(tab.id, {
       type: "SUBMIT_COMPOSER",
@@ -2001,6 +2103,25 @@ async function sendDraft(mode) {
   }
 }
 
+async function saveCurrentMaterial() {
+  if (!(await ensurePageContent())) return;
+  const text = pageBodyText();
+  if (!text) return setHint("还没有可入库的材料。", true);
+  if (previewMode) {
+    setHint("预览模式不会写入素材库。");
+    return;
+  }
+  await send("SAVE_LIBRARY_ITEM", {
+    text: text.slice(0, 4000),
+    url: currentContext?.tweetUrl || currentContext?.url || "",
+    author: currentContext?.author || "",
+    source: currentContext?.pageTitle || "",
+    tag: currentContext?.sourceKind && currentContext.sourceKind !== "x" ? currentContext.sourceKind : "x",
+  });
+  await renderLibrary();
+  setHint("已把当前材料收入素材库。");
+}
+
 async function saveOutput() {
   const text = els.output.value.trim();
   if (!text) return setHint("还没有可入库的内容。", true);
@@ -2013,7 +2134,7 @@ async function saveOutput() {
     url: currentContext?.url || "",
     author: currentContext?.author || "",
     source: currentContext?.tweetText || currentContext?.selection || "",
-    tag: els.libraryTagInput?.value.trim() || "",
+    tag: els.libraryTagInput?.value.trim() || (currentContext?.sourceKind && currentContext.sourceKind !== "x" ? currentContext.sourceKind : ""),
   });
   await renderLibrary();
   setHint("已收入素材库。");
@@ -2021,9 +2142,9 @@ async function saveOutput() {
 
 async function renderLibrary() {
   const items = previewMode ? [] : await send("GET_LIBRARY");
-  const visible = items.filter((item) => `${item.text || ""} ${item.tag || ""}`.toLowerCase().includes(libraryFilterText.trim().toLowerCase()));
+  const visible = items.filter((item) => `${item.text || ""} ${item.tag || ""} ${item.url || ""}`.toLowerCase().includes(libraryFilterText.trim().toLowerCase()));
   if (!items.length) {
-    els.library.replaceChildren(metaText("素材库还是空的。生成草稿后点「入库」。"));
+    els.library.replaceChildren(metaText("素材库还是空的。可以收入当前材料，或在生成草稿后点「入库」。"));
     return;
   }
   if (!visible.length) {
@@ -2042,6 +2163,7 @@ async function renderLibrary() {
             els.output.value = item.text;
             updateCharCount();
           }),
+          item.url ? makeButton("打开来源", "outlined", () => runSafe(() => openUrl(item.url))) : null,
           makeButton("改标签", "outlined", () =>
             runSafe(async () => {
               const tag = els.libraryTagInput?.value.trim() || "";
@@ -2153,13 +2275,14 @@ async function renderBookmarks() {
 
 async function openUrl(url) {
   if (!url) return setHint("这条结果没有可打开的链接。", true);
+  if (!/^https?:\/\//i.test(String(url))) return setHint("只打开 http 或 https 链接。", true);
   if (previewMode) {
     setHint(`预览模式不会跳转：${url}`);
     return;
   }
   const result = await send("OPEN_URL", { url });
   if (String(url).includes("/status/")) postTabId = result.tabId;
-  setHint("已在新标签页打开，原来的帖子还在。");
+  setHint(isXSource() ? "已在新标签页打开，原来的帖子还在。" : "已在新标签页打开，当前材料还留在侧栏。");
 }
 
 async function backToPost() {
@@ -2172,8 +2295,13 @@ async function backToPost() {
     return;
   }
   try {
-    const tab = await getPostTab();
+    if (currentContext?.sourceKind && currentContext.sourceKind !== "x") holdSourceWhileOpeningX();
+    const tab = currentContext?.sourceKind && currentContext.sourceKind !== "x" ? await ensurePublishTab() : await getPostTab();
     await focusTab(tab.id);
+    if (currentContext?.sourceKind && currentContext.sourceKind !== "x") {
+      setHint("已打开 X 页面。当前材料仍保留在侧栏，可继续改写后再填入发帖框。");
+      return;
+    }
     await refreshContext();
     setHint("已回到当前帖。");
   } catch (error) {
@@ -2264,7 +2392,7 @@ async function generateDraftImage(draft) {
         imageCount: count,
         imageSpec: spec.label,
       },
-      instruction: els.instruction.value.trim(),
+      instruction: lockedGenerationContext?.instruction || els.instruction.value.trim(),
     });
     const plan = parseImagePlan(promptResult.text, count);
     if (!plan.shots.length) throw new Error("模型没有返回可用的配图提示词。");
@@ -2285,6 +2413,7 @@ async function generateDraftImage(draft) {
       const prompt = composeXImagePrompt({
         shot: plan.shots[index],
         series: plan.series,
+        type: plan.type,
         draft: text,
         context: activeGenerationContext(),
         count,
@@ -2303,7 +2432,8 @@ async function generateDraftImage(draft) {
       alt,
       prompt: prompts[0] || promptResult.text.trim(),
     });
-    setHint(`已按当前正文生成 ${images.length} 张配图，规格按 ${spec.aspectRatio} 适配 X。填入或发送时会插入发帖框。`);
+    const imageType = plan.type || classifyImageIntent(text, activeGenerationContext() || {}).label;
+    setHint(`已按「${imageType}」生成 ${images.length} 张配图，规格按 ${spec.aspectRatio} 适配 X。填入或发送时会插入发帖框。`);
   } finally {
     endGenerationLock();
   }
@@ -2312,7 +2442,7 @@ async function generateDraftImage(draft) {
 function selectedImageCount() {
   const value = Number(els.imageCount?.value);
   if (value === 0) return 0;
-  return Math.min(4, Math.max(1, Number.isFinite(value) ? value : 4));
+  return Math.min(4, Math.max(1, Number.isFinite(value) ? value : 1));
 }
 
 async function loadImageCount() {
@@ -2500,7 +2630,7 @@ async function copyDraftImageAlt() {
 }
 
 function isXUrl(url) {
-  return /^https:\/\/(x|twitter)\.com\//.test(url || "");
+  return /^https:\/\/((www|mobile)\.)?(x|twitter)\.com\//.test(url || "");
 }
 
 async function getActiveXTab() {
@@ -2529,7 +2659,23 @@ async function getRefreshTab() {
     }
     throw new Error("生成中已锁定当前材料，切换标签不会刷新侧栏内容。");
   }
+  if (shouldPreserveSource() && sourceTabId) {
+    try {
+      const source = await chrome.tabs.get(sourceTabId);
+      if (isReadableSourceUrl(source.url)) return source;
+    } catch {
+      sourceTabId = null;
+    }
+  }
   const active = await getActiveSourceTab();
+  if (active?.id && searchTabId && active.id === searchTabId && sourceTabId && currentContext?.sourceKind && currentContext.sourceKind !== "x") {
+    try {
+      const source = await chrome.tabs.get(sourceTabId);
+      if (isReadableSourceUrl(source.url)) return source;
+    } catch {
+      sourceTabId = null;
+    }
+  }
   if (active?.id && isReadableSourceUrl(active.url)) {
     sourceTabId = active.id;
     if (isXUrl(active.url)) postTabId = active.id;
@@ -2578,7 +2724,25 @@ async function getPostTab() {
     postTabId = status.id;
     return status;
   }
-  return active;
+  const anyX = windowTabs.find((tab) => isXUrl(tab.url));
+  if (anyX) {
+    postTabId = anyX.id;
+    return anyX;
+  }
+  throw new Error("没有打开的 X 标签页。请先打开 x.com，再填入或发送草稿。");
+}
+
+async function ensurePublishTab() {
+  try {
+    return await getPostTab();
+  } catch (error) {
+    if (!/没有打开的 X 标签页/.test(error?.message || "")) throw error;
+    holdSourceWhileOpeningX();
+    const tab = await chrome.tabs.create({ url: "https://x.com/compose/post", active: true });
+    postTabId = tab.id;
+    await waitForTab(tab.id);
+    return tab;
+  }
 }
 
 async function getSearchTab() {
@@ -2663,7 +2827,9 @@ async function waitForTab(tabId) {
 
 function updateBackToPost() {
   if (!els.backToPost) return;
-  els.backToPost.hidden = previewMode || !postTabId || !searchTabId;
+  const external = currentContext?.sourceKind && currentContext.sourceKind !== "x";
+  els.backToPost.hidden = previewMode || !postTabId || (!searchTabId && !external);
+  if (!els.backToPost.hidden) els.backToPost.textContent = external ? "打开 X 发帖页" : "回到当前帖";
 }
 
 function switchTab(name) {
@@ -2731,7 +2897,8 @@ function undoDraft() {
 
 async function rememberDraftHistory(action, text) {
   if (previewMode || !String(text || "").trim()) return;
-  await send("PUSH_DRAFT_HISTORY", { action, text, url: currentContext?.tweetUrl || "" });
+  const context = activeGenerationContext();
+  await send("PUSH_DRAFT_HISTORY", { action, text, url: context.tweetUrl || context.url || currentContext?.tweetUrl || currentContext?.url || "" });
   await renderDraftHistory();
 }
 
@@ -2744,9 +2911,9 @@ async function logOp(action, detail) {
 async function copyCurrentLink() {
   if (!(await ensurePageContent())) return;
   const url = currentContext?.tweetUrl || currentContext?.url;
-  if (!url) return setHint("还没有可复制的帖子链接。", true);
+  if (!url) return setHint("还没有可复制的来源链接。", true);
   await navigator.clipboard.writeText(url);
-  setHint("已复制当前帖链接。");
+  setHint(isXSource() ? "已复制当前帖链接。" : "已复制当前材料链接。");
 }
 
 async function openAuthorProfile() {
@@ -2806,7 +2973,7 @@ function showThreadCards() {
 function compareDraft() {
   const ratio = overlapRatio(els.output.value, currentContext?.tweetText || "");
   renderInsight([
-    `与当前帖重合度 ${(ratio * 100).toFixed(0)}%。`,
+    `与当前材料重合度 ${(ratio * 100).toFixed(0)}%。`,
     ratio > 0.72 ? "重合偏高，建议再改一版。" : "重合度可接受，仍请人工确认事实。",
   ]);
   switchTab("ops");
@@ -2860,6 +3027,7 @@ async function searchQuestionPosts() {
 }
 
 function scanMentions() {
+  if (!isXSource()) return setHint("提及分类只针对 X 帖子。", true);
   const replies = currentContext?.replies || [];
   if (!replies.length) return setHint("还没有读到评论或提及。", true);
   renderInsight(replies.slice(0, 12).map((item) => `${classifyMention(item.text)} · ${item.author || ""}：${item.text}`));
@@ -2920,6 +3088,7 @@ function applyUtmToDraft() {
 }
 
 async function searchQuoteDiscussion() {
+  if (!isXSource()) return setHint("引用讨论只针对 X 帖子。外部材料请先改写成草稿，再搜索同类。", true);
   const url = currentContext?.tweetUrl || currentContext?.url;
   if (!url) return setHint("还没有当前帖链接。", true);
   els.searchInput.value = quoteSearchQuery(url) || url;
@@ -2928,6 +3097,7 @@ async function searchQuoteDiscussion() {
 }
 
 async function searchConversation() {
+  if (!isXSource()) return setHint("整串对话只针对 X 帖子。", true);
   const query = conversationSearchQuery(currentContext?.tweetUrl || currentContext?.url);
   if (!query) return setHint("还没有当前帖 ID，无法搜索整串对话。", true);
   els.searchInput.value = query;
@@ -3009,6 +3179,7 @@ async function renderDraftHistory() {
             els.output.value = item.text;
             updateCharCount();
           }),
+          item.url ? makeButton("打开来源", "outlined", () => runSafe(() => openUrl(item.url))) : null,
         ])
       );
       return article;
@@ -3344,7 +3515,7 @@ function makeButton(label, className, onClick) {
 function actionRow(buttons) {
   const row = document.createElement("div");
   row.className = "row wrap";
-  row.append(...buttons);
+  row.append(...buttons.filter(Boolean));
   return row;
 }
 
@@ -3481,7 +3652,9 @@ const COMMANDS = [
   ["连发间隔", () => runSafe(showPostingInterval)],
   ["本地检查", runLocalCheck],
   ["观察基线", () => runSafe(showBaseline)],
-  ["刷新当前帖", () => (previewMode ? applyContext(PREVIEW_CONTEXT) : runSafe(() => refreshContext({ interactive: true })))],
+  ["刷新当前材料", () => (previewMode ? applyContext(PREVIEW_CONTEXT) : runSafe(() => refreshContext({ interactive: true })))],
+  ["收入当前材料", () => runSafe(saveCurrentMaterial)],
+  ["改写成 X", () => runSafe(() => generate("recreate"))],
   ["搜索同类帖", () => runSafe(searchSimilar)],
   ["打开设置", () => runSafe(openSettingsDialog)],
 ];

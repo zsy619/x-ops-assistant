@@ -29,7 +29,7 @@
     <nav class="tabs" id="tabBar" role="tablist" aria-label="工作区分页">
       <button type="button" role="tab" data-tab="post" class="active" aria-selected="true" aria-controls="pane-post">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v2H5V5zm0 6h14v2H5v-2zm0 6h9v2H5v-2z"/></svg>
-        <span>当前帖</span>
+        <span>当前材料</span>
       </button>
       <button type="button" role="tab" data-tab="replies" aria-selected="false" aria-controls="pane-replies">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v11H8l-4 4V4zm2 3v2h12V7H6zm0 4v2h8v-2H6z"/></svg>
@@ -69,6 +69,7 @@
         <button id="analyzeBtn" type="button">分析</button>
         <button id="recreateBtn" class="tonal" type="button">二创</button>
         <button id="bookmarkBtn" class="outlined" type="button">收藏</button>
+        <button id="saveSourceBtn" class="outlined" type="button">收入材料</button>
       </div>
       <details class="more-actions">
         <summary>更多操作</summary>
@@ -115,7 +116,7 @@
         <div class="section-head">
           <div>
             <h2>创作工具</h2>
-            <p class="meta">先生成草稿，确认后再发送</p>
+            <p class="meta">先生成草稿，确认后再填入或发送</p>
           </div>
         </div>
         <div class="tool-group">
@@ -130,7 +131,7 @@
           <section class="tool-card" aria-labelledby="publishTools">
             <p id="publishTools" class="group-label">发布</p>
             <div class="actions">
-              <button class="tonal" data-action="quote" type="button">引用评语</button>
+              <button id="quoteBtn" class="tonal" data-action="quote" type="button">引用评语</button>
               <button class="tonal" data-action="post" type="button">写新帖</button>
               <button class="tonal" data-action="check" type="button">发布检查</button>
             </div>
@@ -517,10 +518,10 @@
           <span>张数</span>
           <select id="imageCount">
             <option value="0">无</option>
-            <option value="1">1 张</option>
+            <option value="1" selected>1 张</option>
             <option value="2">2 张</option>
             <option value="3">3 张</option>
-            <option value="4" selected>4 张</option>
+            <option value="4">4 张</option>
           </select>
         </label>
       </div>
@@ -637,7 +638,7 @@
           <button id="settingsSaveBtn" type="button">保存</button>
         </div>
         <p id="settingsStatus" class="meta">保存后即可在侧栏生成草稿。</p>
-        <p id="appVersion" class="meta">v0.15.0</p>
+        <p id="appVersion" class="meta">v0.15.1</p>
       </section>
     </div>
 

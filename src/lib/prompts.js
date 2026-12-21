@@ -1,3 +1,6 @@
+import { classifyImageIntent } from "./image-prompt.js";
+import { githubOpenSourceUrl } from "./source.js";
+
 const TONE_HINT = {
   builder: "像一线做事的人在说话，具体、克制、有判断。",
   brief: "短、硬、信息密度高，少形容词。",
@@ -42,8 +45,22 @@ export function buildMessages({ action, settings, context, instruction }) {
 function actionInstruction(action, context = {}) {
   const source = context.sourceKind || "";
   if (source && source !== "x" && ["post", "rewrite", "recreate", "thread", "shorten"].includes(action)) {
-    if (source === "github" || source === "gitlab" || source === "gitee") {
-      return "任务：把当前代码托管材料讲成可发布的 X 内容。说明它是什么、解决什么、怎么用、有什么限制。只根据给定 README、文件、Issue 或合并请求，不编造测试结果、性能数据或未出现的功能。不要输出可提交的代码补丁。正文里保留来源链接。不要按固定字数截断；一条说不完就改成线程。";
+    if (source === "github") {
+      return githubTweetInstruction(action, context);
+    }
+    if (source === "gitlab" || source === "gitee" || source === "npm" || source === "pypi" || source === "huggingface") {
+      return "任务：把当前代码、软件包或模型材料讲成可发布的 X 内容。说明它是什么、解决什么、怎么用、有什么限制。只根据给定页面材料，不编造测试结果、性能数据、下载量或未出现的功能。不要输出可提交的代码补丁。正文里保留来源链接。不要按固定字数截断；一条说不完就改成线程。";
+    }
+    if (source === "arxiv") {
+      return context.pageKind === "arxiv-html"
+        ? "任务：根据当前 arXiv HTML 页可见的标题、作者和正文，写一条可发布的 X 内容。不要补写页面上没有的实验数据。正文里保留论文链接。一条说不完就改成线程。"
+        : "任务：根据当前论文的标题、作者和摘要，写一条可发布的 X 内容。不要假装读过摘要之外的实验细节。正文里保留论文链接。一条说不完就改成线程。";
+    }
+    if (source === "stackoverflow" || source === "hackernews" || source === "reddit") {
+      return "任务：根据当前讨论页可见的问题和回答，写一条可发布的 X 内容。分清提问、已有回答和你的判断。不要编造未出现的结论或票数。正文里保留来源链接。一条说不完就改成线程。";
+    }
+    if (source === "wechat") {
+      return "任务：把当前公众号文章改写成可发布的 X 内容。只使用给定正文和配图说明，不补写未出现的结论、数据或作者态度。正文里保留来源链接。一条说不完就改成线程。";
     }
     if (source === "bilibili" || source === "youtube") {
       return "任务：根据当前视频页可见的标题、简介和字幕，写一条可发布的 X 内容。不要假装看过未提供的视频内容。正文里保留来源链接。一条说不完就改成线程。";
@@ -74,28 +91,30 @@ function actionInstruction(action, context = {}) {
       return "任务：基于当前帖做二次创作。保留可核实事实，换成新的切入角度和表达，写成一条可发布的新帖。不要洗稿式同义替换。";
     case "imagePrompt":
       return [
-        "任务：为当前二创草稿写一套 X 配图方案。先分清事实和修辞，再按 X 的展示规格写可拍摄画面。",
+        "任务：为当前二创草稿写一套 X 配图方案。先判断这条帖的主张，再选匹配的图类型，不要按热点模板乱配。",
         "只输出下面格式，不要前言、解释或 Markdown：",
+        "类型：从 before / after、pipeline diagram、system map、one-page cheat sheet、old way vs new way、physical artifact 里选一个",
         "总调：一句英文，统一这组图的光线、色板和故事现场",
         "第1张：一到三句英文画面描述，只写事实主体、场景、构图和光线",
         "第2张：……按实际张数继续写到最后一张",
         "替代文本：一句中文，说明画面里实际有什么，以及它对应哪件事实",
         "要求：",
-        "1. 先把二创草稿和原帖拆成两层：事实层是谁、什么物件、什么现场、发生了什么；修辞层是比喻、玩笑、口号和情绪词。画面只画事实层。",
-        "2. 不要把成语和口头禅画成实物。开香槟、吃瓜、打脸、翻车、画饼这类说法，只能理解成态度，不能画成香槟、人群围观或动手。",
-        "3. 画面主体必须来自这条帖的事实。帖子谈薪酬、股权、团队、产品、争议或现场时，就画对应的物件、空间和动作痕迹。不要默认改成笔记本、手机、芯片、服务器、电梯、金属门或空实验室。",
-        "4. 只有帖子本身在谈芯片、模型训练、硬件或实验室时，才把这些东西当主体。科技感只体现在摄影风格、材质和光线。",
-        "5. 美感按编辑摄影来写：单一主体、明确焦点、真实材质、克制配色、专业布光。缩到手机时间线宽度时，主体轮廓仍要能认出来。",
-        "6. 单图按 1600×900、16:9 构图，这是落在 X 单图完整展示区间 2:1 到 3:4 内的稳妥规格。主体放在画面中心 80%，边缘不放关键信息。",
-        "7. 2 到 4 张按 1:1 横滑轮播构图，不要再按旧的宫格来想。每张主体居中，左右留边，因为轮播里单张宽度可能被限制，后面的图只会露出一部分。",
-        "8. 如果当前材料来自 X 文章，配图仍要能作为帖子图片发出去，所以继续用上面的帖子规格。构图按文章封面的纪律来：宽画面、主体居中、画面上不写标题。不要生成 5:2 超宽图，那种比例发到普通帖会被裁切。",
-        "9. 多张图共用同一事实现场，但分别表现起因、关键物件、现场余波或对照。不要四张几乎一样，也不要四张都换成无关科技静物。",
-        "10. 画面里不要出现文字、字母、数字、logo、水印、二维码、可读界面或带标注的图表。不要编造原帖没有的产品界面、论文标题和数据。",
-        "11. 不要画真实人物的脸。不要默认使用赛博朋克霓虹、发光大脑、机器人握手、代码雨，除非帖子本身就在谈这些。",
-        "12. 不要复述整篇帖子，不要写提示词标题以外的说明。",
+        "1. 图必须服务主张。证明结果用前后对照，讲方法用流程图或系统图，做清单用一页结构图，做比较用左右对照，讲物件或现场用实物主体。不要默认画成无关静物摄影。",
+        "2. 先把二创草稿和当前材料拆成两层：事实层是谁、什么物件、什么现场、发生了什么；修辞层是比喻、玩笑、口号和情绪词。画面只画事实层。",
+        "3. 不要把成语和口头禅画成实物。开香槟、吃瓜、打脸、翻车、画饼这类说法，只能理解成态度，不能画成香槟、人群围观或动手。",
+        "4. 画面主体必须来自这条材料的事实。材料谈薪酬、股权、团队、产品、论文、仓库、争议或现场时，就画对应的物件、空间、流程或动作痕迹。如果材料里有配图说明，优先按配图说明画。不要默认改成笔记本、手机、芯片、服务器、电梯、金属门或空实验室。",
+        "5. 只有当前材料本身在谈芯片、模型训练、硬件或实验室时，才把这些东西当主体。科技感只体现在结构是否清楚，不靠霓虹和代码雨。",
+        "6. 一张图只讲一个判断。大形状、高对比、主体居中，缩到手机时间线宽度时 1 秒内能看懂。",
+        "7. 单图按 1600×900、16:9 构图，这是落在 X 单图完整展示区间 2:1 到 3:4 内的稳妥规格。主体放在画面中心 80%，边缘不放关键信息。默认优先单图。",
+        "8. 2 到 4 张按 1:1 横滑轮播构图，不要再按旧的宫格来想。每张主体居中，左右留边。多张图按步骤、前后或对照推进，不要四张几乎一样。",
+        "9. 如果当前材料来自 X 文章、公众号、知乎、掘金或其他长文，配图仍要能作为帖子图片发出去，所以继续用上面的帖子规格。构图按文章封面的纪律来：宽画面、主体居中、画面上不写标题。不要生成 5:2 超宽图，那种比例发到普通帖会被裁切。",
+        "10. 画面里不要出现可读文字、字母、数字、logo、水印或二维码。流程图、对照图可以有色块和箭头，但不能写标签、分数或假数据。",
+        "11. 不要生成假的数据看板、终端输出、聊天记录、X 帖截图、排行榜或带数字的图表。这些必须是真实截图，生图不能冒充证据。不要编造原帖没有的产品界面、论文标题和数据。",
+        "12. 不要画真实人物的脸。不要默认使用赛博朋克霓虹、发光大脑、机器人握手、代码雨，除非帖子本身就在谈这些。",
+        "13. 不要复述整篇帖子，不要写提示词标题以外的说明。",
       ].join("\n");
     case "imageAlt":
-      return "任务：为即将配上的图片写一句中文替代文本。只输出这一句，说明画面里有什么，并点出它和当前帖的关系。不要营销语气，不要写提示词。";
+      return "任务：为即将配上的图片写一句中文替代文本。只输出这一句，说明画面里有什么，并点出它和当前材料的关系。不要营销语气，不要写提示词。";
     case "translate":
       return "任务：把给定草稿或当前帖翻译成目标语言。只输出译文，保留专有名词和链接。";
     case "hook":
@@ -118,7 +137,7 @@ function actionInstruction(action, context = {}) {
       return "任务：按用户补充的品牌口吻重写当前草稿或当前帖。保留事实，只改表达。";
     case "keywords":
       return [
-        "任务：根据当前帖和评论，动态生成 6 到 8 个适合在 X 搜索同类帖的关键词或短语。",
+        "任务：根据当前材料、当前帖和评论，动态生成 6 到 8 个适合在 X 搜索同类帖的关键词或短语。外部材料也按它的主题词来搜，不要搜平台名本身。",
         "要求：",
         "1. 输出完整可搜索的主题词、专有名词、产品名、事件名或 2 到 8 个字的短语，不要输出半句话或句子碎片。",
         "2. 优先保留原文中的专有名词，例如模型名、产品名、人名、机构名。",
@@ -129,6 +148,31 @@ function actionInstruction(action, context = {}) {
     default:
       return "任务：根据材料给出可用的 X 运营草稿。";
   }
+}
+
+function githubTweetInstruction(action, context = {}) {
+  const repoUrl = githubRepoUrlFromContext(context);
+  const footer = repoUrl ? `开源地址：${repoUrl}` : "开源地址：加上当前仓库链接";
+  const common = [
+    "写成可直接发布的 X 推文，不要写成 README 摘要、公众号长文或项目说明书。",
+    "第一行只写一句钩子，点出仓库能做什么或适合谁。不要寒暄，不要写「今天分享」「最近发现」「GitHub 开源项目」。",
+    "中间把提取到的要点写成清单体，每行一条，以「- 」开头。优先写它是什么、解决什么、怎么用、限制或适用边界。",
+    `最后一行必须单独写成「${footer}」。这一行后面不要再写任何内容，也不要改成「来源」「链接」或只贴裸链。`,
+    "只根据给定页面材料，不编造测试结果、性能数据、Star、下载量或未出现的功能。不要输出可提交的代码补丁，不要用 Markdown 标题、代码块或表情堆砌。",
+    "短句、分行、信息密度高。不要按固定字数截断；一条说不完就改成线程，线程最后一行仍必须是开源地址。",
+  ];
+  if (action === "shorten") {
+    return `任务：把当前 GitHub 材料压成一条更短的 X 推文。${common.join("")}清单保留 3 到 4 条最关键的要点。`;
+  }
+  if (action === "thread") {
+    return `任务：把当前 GitHub 材料扩成适合 X 的短线程。第 1 条是钩子，中间各条继续用清单体补要点，最后一条收束并保留开源地址。${common.join("")}`;
+  }
+  return `任务：基于当前 GitHub 材料做二次创作，写成一条可发布的 X 推文。${common.join("")}`;
+}
+
+function githubRepoUrlFromContext(context = {}) {
+  const raw = String(context.tweetUrl || context.url || "").trim();
+  return githubOpenSourceUrl(raw) || raw;
 }
 
 function formatContext(context = {}) {
@@ -144,13 +188,18 @@ function formatContext(context = {}) {
     context.author ? `作者：${context.author}` : "",
     context.tweetText ? `${context.sourceKind && context.sourceKind !== "x" ? "当前材料正文" : "当前帖正文"}：\n${context.tweetText}` : "",
     replies ? `相关评论：\n${replies}` : "",
-    context.selection ? `用户选中文本：\n${context.selection}` : "",
+    context.selection && context.selection !== context.tweetText ? `用户选中文本：\n${context.selection}` : "",
     context.pageKind ? `页面类型：${context.pageKind}` : "",
     context.pageTitle ? `页面标题：${context.pageTitle}` : "",
-    context.pageText ? `页面摘录：\n${context.pageText}` : "",
+    context.pageText && context.pageText !== context.tweetText && !String(context.tweetText || "").includes(context.pageText)
+      ? `页面摘录：\n${context.pageText}`
+      : "",
     context.query ? `当前搜索词：${context.query}` : "",
     context.imageCount ? `配图张数：${context.imageCount}` : "",
     context.imageSpec ? `X 配图规格：${context.imageSpec}` : "",
+    context.imageCount
+      ? `推荐配图类型：${classifyImageIntent(context.selection || context.tweetText || "", context).label}`
+      : "",
   ].filter(Boolean);
 
   return lines.length ? `当前上下文：\n${lines.join("\n\n")}` : "当前上下文：无。请根据用户补充要求写作。";

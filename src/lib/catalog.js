@@ -6701,7 +6701,7 @@ export const FEATURE_CATALOG = [
     "id": 946,
     "domain": "settings",
     "domainName": "设置合规",
-    "name": "内容脚本仅匹配 x.com",
+    "name": "内容脚本按来源页读取材料",
     "status": "已有"
   },
   {
