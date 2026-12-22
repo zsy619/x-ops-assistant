@@ -85,7 +85,12 @@ async function generateMiniMaxImage(settings, baseUrl, prompt, count, spec, user
   if (!response.ok) {
     throw new Error(`生图接口返回 ${response.status}：${readErrorDetail(raw, response.statusText)}`);
   }
-  const data = raw ? JSON.parse(raw) : {};
+  let data = {};
+  try {
+    data = raw ? JSON.parse(raw) : {};
+  } catch {
+    throw new Error("生图接口没有返回可用 JSON。请检查接口地址和生图模型。");
+  }
   if (data?.base_resp && data.base_resp.status_code !== 0) {
     throw new Error(data.base_resp.status_msg || "生图接口没有成功返回图片。");
   }
@@ -120,7 +125,12 @@ async function generateOpenAiImage(settings, baseUrl, prompt, count, spec, userS
     if (!response.ok) {
       throw new Error(`生图接口返回 ${response.status}：${readErrorDetail(raw, response.statusText)}`);
     }
-    const data = raw ? JSON.parse(raw) : {};
+    let data = {};
+    try {
+      data = raw ? JSON.parse(raw) : {};
+    } catch {
+      throw new Error("生图接口没有返回可用 JSON。请检查接口地址和生图模型。");
+    }
     const rows = Array.isArray(data?.data) ? data.data : [];
     for (const item of rows) {
       if (item.b64_json) images.push({ src: `data:image/png;base64,${item.b64_json}` });

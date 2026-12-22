@@ -241,6 +241,7 @@ export async function importBackup(payload = {}) {
   if (payload.checklist != null && (typeof payload.checklist !== "object" || Array.isArray(payload.checklist))) throw new Error("备份里的清单格式不对。");
   if (payload.watch && typeof payload.watch === "object" && !Array.isArray(payload.watch)) await chrome.storage.local.set({ [WATCH_KEY]: payload.watch });
   if (payload.checklist && typeof payload.checklist === "object" && !Array.isArray(payload.checklist)) await chrome.storage.local.set({ [CHECKLIST_KEY]: payload.checklist });
+  if (typeof payload.lastPostAt === "string") await chrome.storage.local.set({ [LAST_POST_KEY]: payload.lastPostAt });
   return {
     library: Array.isArray(payload.library) ? Math.min(payload.library.length, 200) : 0,
     bookmarks: Array.isArray(payload.bookmarks) ? Math.min(payload.bookmarks.length, 200) : 0,

@@ -493,6 +493,11 @@ async function init() {
     if (isContentLocked()) return;
     const tabId = sender.tab?.id;
     const payload = message.payload || {};
+    const expectedRev = chrome.runtime.getManifest().version;
+    if (payload.rev && payload.rev !== expectedRev) {
+      setHint("页面脚本版本落后，请刷新当前页后再试。", true);
+      return;
+    }
     if (tabId && sender.tab?.active === false) return;
     if (shouldPreserveSource() && (payload.sourceKind === "x" || isXUrl(payload.url))) return;
     if (payload.pageKind === "search" && tabId) {
@@ -1112,7 +1117,7 @@ function applyTheme(mode) {
 }
 
 function showVersion() {
-  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.20.1";
+  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.20.2";
   if (els.appVersion) els.appVersion.textContent = `v${version}`;
 }
 
@@ -1616,7 +1621,10 @@ function shouldPreserveSource() {
 
 function applyContext(context) {
   if (isContentLocked()) return;
+  const previousUrl = currentContext?.tweetUrl || currentContext?.url || "";
   currentContext = normalizePageContext(context || {});
+  const nextUrl = currentContext.tweetUrl || currentContext.url || "";
+  if (previousUrl && nextUrl && previousUrl !== nextUrl) clearAnalysisPane();
   renderContext(currentContext);
   syncPageActionState();
   updateBackToPost();
@@ -2017,8 +2025,8 @@ async function generate(action) {
     }
     if (!["analyze", "risk", "check", "digest", "faq", "dissent", "facts", "keywords"].includes(action)) {
       runSafe(() => markChecklist("draft"));
+      await rememberDraftHistory(action, els.output.value || draftText);
     }
-    await rememberDraftHistory(action, els.output.value || draftText);
     await logOp(ACTION_LABELS[action] || action, activeGenerationContext()?.tweetUrl || "");
     els.modelMeta.textContent = [result.model || "", usageLabel(result.usage)].filter(Boolean).join(" · ");
     if (!(action === "recreate" && els.hint.dataset.locked === "1" && /配图失败/.test(els.hint.textContent || ""))) {
@@ -3217,7 +3225,7 @@ function toggleApiKeyVisibility() {
 }
 
 async function clearLocalData() {
-  const ok = await confirmAction("清除本机素材和记录？", "会删除素材、收藏、草稿历史、搜索记录和观察。API Key 和模型设置会保留。");
+  const ok = await confirmAction("清除本机素材和记录？", "会删除素材、收藏、草稿历史、搜索记录、观察、今日清单和上次发帖时间。API Key 和模型设置会保留。");
   if (!ok) return setHint("已取消清除。");
   if (previewMode) return setHint("预览模式不会清除本机数据。");
   await send("CLEAR_LOCAL_DATA");
@@ -3530,6 +3538,7 @@ function undoDraft() {
 async function rememberDraftHistory(action, text) {
   if (previewMode || !String(text || "").trim()) return;
   const context = activeGenerationContext();
+  const before = await send("GET_DRAFT_HISTORY");
   await send("PUSH_DRAFT_HISTORY", {
     action,
     text,
@@ -3537,6 +3546,7 @@ async function rememberDraftHistory(action, text) {
     url: context.tweetUrl || context.url || currentContext?.tweetUrl || currentContext?.url || "",
   });
   await renderDraftHistory();
+  if (Array.isArray(before) && before.length >= 30) setHint("草稿历史已满 30 条，最旧记录已被裁掉。");
 }
 
 async function logOp(action, detail) {
@@ -4163,7 +4173,13 @@ async function exportBookmarks() {
 async function importBookmarksFile() {
   const file = els.importBookmarksFile?.files?.[0];
   if (!file) return;
-  const parsed = JSON.parse(await file.text());
+  let parsed;
+  try {
+    parsed = JSON.parse(await file.text());
+  } catch {
+    els.importBookmarksFile.value = "";
+    throw new Error("收藏文件不是合法 JSON，请重新选择文件。");
+  }
   const items = Array.isArray(parsed) ? parsed : parsed.items || [];
   if (previewMode) {
     setHint("预览模式不会导入收藏。");
@@ -4179,7 +4195,13 @@ async function importLibraryFile() {
   const file = els.importLibraryFile?.files?.[0];
   if (!file) return;
   const text = await file.text();
-  const parsed = JSON.parse(text);
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    els.importLibraryFile.value = "";
+    throw new Error("素材文件不是合法 JSON，请重新选择文件。");
+  }
   const items = Array.isArray(parsed) ? parsed : parsed.items || [];
   if (previewMode) {
     setHint("预览模式不会导入素材。");
@@ -4520,7 +4542,7 @@ async function compressImageSrc(src, spec) {
 
 async function exportFullBackup() {
   const payload = previewMode ? {} : await send("EXPORT_BACKUP");
-  payload.version = globalThis.chrome?.runtime?.getManifest?.().version || "0.20.1";
+  payload.version = globalThis.chrome?.runtime?.getManifest?.().version || "0.20.2";
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -4536,7 +4558,13 @@ async function importFullBackup() {
   if (!file) return;
   const raw = await file.text();
   if (raw.length > 8_000_000) throw new Error("备份文件过大，已停止导入。");
-  const payload = JSON.parse(raw);
+  let payload;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    els.importBackupFile.value = "";
+    throw new Error("备份文件不是合法 JSON，请重新选择文件。");
+  }
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("备份文件格式不对。");
   const exportedAt = payload.exportedAt ? `导出时间 ${payload.exportedAt}` : "没有导出时间";
   const ok = await confirmAction("确认导入这份备份？", `${backupSummary(payload)}\n${exportedAt}\n导入会覆盖本机素材、收藏和草稿。API Key 不会被改掉。`);
@@ -4641,6 +4669,15 @@ function showFillRecover(show) {
   if (els.copyDraftRecoverBtn) els.copyDraftRecoverBtn.hidden = !show;
   if (els.fillRecoverGroup) els.fillRecoverGroup.hidden = !show;
   syncButtonGroups();
+}
+
+function clearAnalysisPane() {
+  if (els.analysisPane) {
+    els.analysisPane.hidden = true;
+    els.analysisPane.textContent = "";
+  }
+  if (els.analysisToDraftBtn) els.analysisToDraftBtn.hidden = true;
+  if (els.copyAnalysisBtn) els.copyAnalysisBtn.hidden = true;
 }
 
 async function copyAnalysisText() {

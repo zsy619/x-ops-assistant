@@ -196,7 +196,22 @@ async function searchX(payload) {
 
 async function listGrantedOrigins() {
   const current = await chrome.permissions.getAll();
-  return (current.origins || []).filter((origin) => !/x\.com|twitter\.com/.test(origin));
+  const settings = await loadSettings();
+  let modelHost = "";
+  try {
+    modelHost = new URL(settings.baseUrl).hostname;
+  } catch {
+    modelHost = "";
+  }
+  return (current.origins || []).filter((origin) => {
+    if (/x\.com|twitter\.com/.test(origin)) return false;
+    try {
+      const host = new URL(origin.replace(/\/\*$/, "")).hostname;
+      return Boolean(modelHost) && (host === modelHost || host.endsWith(`.${modelHost}`) || modelHost.endsWith(`.${host}`));
+    } catch {
+      return false;
+    }
+  });
 }
 
 async function openUrl(payload) {
