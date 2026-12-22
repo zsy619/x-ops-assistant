@@ -222,14 +222,25 @@ export async function exportBackup() {
 }
 
 export async function importBackup(payload = {}) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("备份文件格式不对。");
+  }
   const current = await loadSettings();
   if (payload.settings) await saveSettings({ ...payload.settings, apiKey: current.apiKey });
+  if (payload.library != null && !Array.isArray(payload.library)) throw new Error("备份里的素材格式不对。");
+  if (payload.bookmarks != null && !Array.isArray(payload.bookmarks)) throw new Error("备份里的收藏格式不对。");
+  if (payload.drafts != null && !Array.isArray(payload.drafts)) throw new Error("备份里的草稿格式不对。");
   if (Array.isArray(payload.library)) await chrome.storage.local.set({ [LIBRARY_KEY]: payload.library.slice(0, 200) });
   if (Array.isArray(payload.bookmarks)) await chrome.storage.local.set({ [BOOKMARKS_KEY]: payload.bookmarks.slice(0, 200) });
   if (Array.isArray(payload.drafts)) await chrome.storage.local.set({ [DRAFTS_KEY]: payload.drafts.slice(0, 30) });
   if (Array.isArray(payload.searches)) await chrome.storage.local.set({ [SEARCHES_KEY]: payload.searches.slice(0, 20) });
   if (Array.isArray(payload.log)) await chrome.storage.local.set({ [LOG_KEY]: payload.log.slice(0, 80) });
-  if (payload.watch && typeof payload.watch === "object") await chrome.storage.local.set({ [WATCH_KEY]: payload.watch });
+  if (payload.watch && typeof payload.watch === "object" && !Array.isArray(payload.watch)) await chrome.storage.local.set({ [WATCH_KEY]: payload.watch });
+  return true;
+}
+
+export async function clearLocalData() {
+  await chrome.storage.local.remove([LIBRARY_KEY, BOOKMARKS_KEY, DRAFTS_KEY, SEARCHES_KEY, LOG_KEY, CHECKLIST_KEY, WATCH_KEY, LAST_POST_KEY]);
   return true;
 }
 

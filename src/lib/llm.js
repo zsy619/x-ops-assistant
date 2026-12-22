@@ -8,10 +8,7 @@ export async function chatCompletion(settings, messages, options = {}) {
   try {
     response = await fetch(endpoint, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${settings.apiKey}`,
-      },
+      headers: requestHeaders(settings),
       body: JSON.stringify({
         model: settings.model,
         temperature: finiteTemperature(options.temperature ?? settings.temperature),
@@ -59,10 +56,7 @@ async function generateMiniMaxImage(settings, baseUrl, prompt, count, spec, user
   const timeout = AbortSignal.timeout(120000);
   const response = await fetch(joinUrl(baseUrl, "/image_generation"), {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${settings.apiKey}`,
-    },
+    headers: requestHeaders(settings),
     signal: mergeSignals(userSignal, timeout),
     body: JSON.stringify({
       model: settings.imageModel || "image-01",
@@ -100,10 +94,7 @@ async function generateOpenAiImage(settings, baseUrl, prompt, count, spec, userS
   while (images.length < count) {
     const response = await fetch(joinUrl(baseUrl, "/images/generations"), {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${settings.apiKey}`,
-      },
+      headers: requestHeaders(settings),
       signal: mergeSignals(userSignal, AbortSignal.timeout(120000)),
       body: JSON.stringify({
         model,
@@ -281,9 +272,15 @@ function readErrorDetail(raw, statusText) {
   return data?.error?.message || data?.message || String(raw || "").slice(0, 280) || statusText;
 }
 
+export function requestHeaders(settings = {}) {
+  const headers = { "Content-Type": "application/json" };
+  const key = String(settings.apiKey || "").trim();
+  if (key) headers.Authorization = `Bearer ${key}`;
+  return headers;
+}
+
 function assertSettings(settings) {
   if (!settings?.baseUrl) throw new Error("请先填写大模型接口地址。");
-  if (!settings?.apiKey) throw new Error("请先填写 API Key。");
   if (!settings?.model) throw new Error("请先填写模型名。");
   try {
     new URL(settings.baseUrl);

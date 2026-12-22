@@ -11,6 +11,7 @@ const els = {
   postLimit: document.getElementById("postLimit"),
   saveBtn: document.getElementById("saveBtn"),
   testBtn: document.getElementById("testBtn"),
+  toggleApiKeyBtn: document.getElementById("toggleApiKeyBtn"),
   status: document.getElementById("status"),
 };
 
@@ -30,6 +31,15 @@ async function init() {
   els.provider.addEventListener("change", applyPreset);
   els.saveBtn.addEventListener("click", save);
   els.testBtn.addEventListener("click", test);
+  els.toggleApiKeyBtn?.addEventListener("click", toggleApiKeyVisibility);
+}
+
+function toggleApiKeyVisibility() {
+  if (!els.apiKey || !els.toggleApiKeyBtn) return;
+  const hidden = els.apiKey.type === "password";
+  els.apiKey.type = hidden ? "text" : "password";
+  els.toggleApiKeyBtn.textContent = hidden ? "隐藏" : "显示";
+  els.toggleApiKeyBtn.setAttribute("aria-pressed", hidden ? "true" : "false");
 }
 
 function fillProviders() {

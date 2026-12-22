@@ -3,7 +3,7 @@
   if (isSameLiveSession()) return;
   teardownPreviousSession();
 
-  const CONTENT_REV = "0.17.1";
+  const CONTENT_REV = "0.18.0";
   const CONTENT_MESSAGE_TYPES = new Set([
     "PING",
     "GET_PAGE_CONTEXT",
@@ -750,7 +750,7 @@ function fillBox(box, text) {
   return composerHasFullText(editorText(box), target);
 }
 
-async function fillComposer(text, mode = "post", images = [], alt = "") {
+async function fillComposer(text, mode = "post", images = [], alt = "", overwrite = false) {
   const box = mode === "reply" ? await openReplyComposer() : await openPostComposer();
   if (!box) {
     return {
@@ -760,6 +760,19 @@ async function fillComposer(text, mode = "post", images = [], alt = "") {
         mode === "reply"
           ? "当前页没有找到回复入口。请先打开一条帖子详情。"
           : "没有打开发帖弹窗，草稿没有写入评论框。请再试一次，或先点左侧「发帖」。",
+    };
+  }
+  const existing = normalizeComposerText(editorText(box));
+  const target = normalizeComposerText(text);
+  if (existing && target && existing !== target && !overwrite) {
+    return {
+      filled: false,
+      mode,
+      step: "confirm-overwrite",
+      reason: "输入框里已有未发送内容。确认后才会覆盖。",
+      attached: 0,
+      altWrote: false,
+      mediaReason: "",
     };
   }
   let wrote = fillBox(box, text);
@@ -858,7 +871,13 @@ async function resolvePublishImages(images = []) {
   try {
     const stored = await chrome.storage.session.get("xops.pendingImages");
     const pending = stored?.["xops.pendingImages"];
-    return (Array.isArray(pending) ? pending : []).filter((item) => item?.src || typeof item === "string").slice(0, 4);
+    const pendingImages = Array.isArray(pending) ? pending : Array.isArray(pending?.images) ? pending.images : [];
+    const savedAt = Number(pending?.savedAt || 0);
+    if (savedAt && Date.now() - savedAt > 10 * 60 * 1000) {
+      await clearPublishImages();
+      return [];
+    }
+    return pendingImages.filter((item) => item?.src || typeof item === "string").slice(0, 4);
   } catch {
     return [];
   }
@@ -1045,7 +1064,7 @@ function findSubmitButton(mode, box) {
 }
 
 async function submitComposer(text, mode = "post", images = [], alt = "") {
-  const filled = await fillComposer(text, mode, images, alt);
+  const filled = await fillComposer(text, mode, images, alt, true);
   if (!filled.filled) return filled;
   if (mode !== "reply" && images.length && !filled.attached) {
     return {
@@ -1254,7 +1273,8 @@ async function handleMessage(message) {
           String(message.payload?.text || ""),
           message.payload?.mode || "post",
           message.payload?.images || [],
-          message.payload?.alt || ""
+          message.payload?.alt || "",
+          Boolean(message.payload?.overwrite)
         )
       );
     case "SUBMIT_COMPOSER":
@@ -1285,6 +1305,11 @@ async function handleMessage(message) {
         const box = await openQuoteComposer();
         if (!box) return { opened: false, reason: "没有打开引用撰写框。" };
         const text = String(message.payload?.text || "");
+        const existing = normalizeComposerText(editorText(box));
+        const target = normalizeComposerText(text);
+        if (text && existing && existing !== target && !message.payload?.overwrite) {
+          return { opened: true, filled: false, step: "confirm-overwrite", attached: 0, mediaReason: "", reason: "引用框里已有未发送内容。确认后才会覆盖。" };
+        }
         const wrote = text ? fillBox(box, text) && composerHasFullText(editorText(box), text) : true;
         if (text && !wrote) {
           return { opened: true, filled: false, attached: 0, mediaReason: "", reason: "引用框没有写入完整草稿。请再试一次，或手动粘贴。" };

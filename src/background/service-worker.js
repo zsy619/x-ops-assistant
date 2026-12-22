@@ -28,6 +28,7 @@ import {
   importBookmarks,
   exportBackup,
   importBackup,
+  clearLocalData,
 } from "../lib/storage.js";
 
 function enableSidePanelOnAction() {
@@ -136,6 +137,8 @@ async function handleMessage(message) {
       return exportBackup();
     case "IMPORT_BACKUP":
       return importBackup(message.payload || {});
+    case "CLEAR_LOCAL_DATA":
+      return clearLocalData();
     default:
       throw new Error("未知请求");
   }

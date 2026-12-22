@@ -12,6 +12,7 @@ import {
 import { buildMessages } from "../src/lib/prompts.js";
 import { clipSourceText, detectSourceKind, githubOpenSourceUrl, parseGithubUrl, parseRepoUrl, sourceHomeUrl } from "../src/lib/source.js";
 import { outlineSourceText, promptSourceText, temperatureForAction } from "../src/lib/generation.js";
+import { requestHeaders } from "../src/lib/llm.js";
 import { hasPageContent, normalizePageContext } from "../src/lib/context.js";
 import { threadFillPlan } from "../src/sidepanel/thread.js";
 import { backupSummary } from "../src/sidepanel/backup.js";
@@ -112,7 +113,7 @@ assert(content.includes("readTweetText"), "content script joins every visible po
 assert(content.includes("readViews"), "content script reads views from the status timestamp row");
 assert(content.includes('data-article-part="body"'), "content script reads current X articles");
 assert(content.includes("collectContextWhenReady"), "refresh waits for post or article text");
-assert(content.includes('CONTENT_REV = "0.17.1"'), "content script reports the reader revision");
+assert(content.includes('CONTENT_REV = "0.18.0"'), "content script reports the reader revision");
 const sourceReader = readFileSync(new URL("../src/content/source-reader.js", import.meta.url), "utf8");
 assert(sourceReader.includes("#js_content"), "source reader reads WeChat article bodies");
 assert(sourceReader.includes("github-file") && sourceReader.includes("/raw/"), "source reader reads GitHub files");
@@ -121,7 +122,7 @@ assert(sourceReader.includes("readZhihuPage") && sourceReader.includes("readGene
 assert(sourceReader.includes("readVideoPage") && sourceReader.includes("没有读到字幕"), "video sources only use visible title, description, and captions");
 assert(sourceReader.includes("joinedText"), "video captions join every visible subtitle segment");
 assert(sourceReader.includes('meta[name="${property}"]'), "source reader reads both Open Graph and name metadata");
-assert(sourceReader.includes('CONTENT_REV = "0.17.1"'), "source reader reports the reader revision");
+assert(sourceReader.includes('CONTENT_REV = "0.18.0"'), "source reader reports the reader revision");
 assert(sourceReader.includes("startTracking"), "source reader follows in-page navigation");
 assert(sourceReader.includes("emitGeneration"), "source reader ignores stale page reads after navigation");
 assert(sourceReader.includes("请打开一篇掘金文章后再刷新"), "source reader rejects Juejin homepages");
@@ -198,7 +199,7 @@ assert(sidepanelCss.includes("min-height: 0"), "side panel scroll region can shr
 assert(sidepanelCss.includes("::-webkit-scrollbar"), "side panel shows a visible scrollbar");
 assert(sidepanelCss.includes("overflow-y: scroll"), "side panel keeps the scrollbar visible");
 assert(sidepanelHtml.indexOf('class="scroll"') < sidepanelHtml.indexOf('class="context-strip"'), "current post sits inside the page scroll region");
-assert(manifest.version === "0.17.1", "manifest version matches the reader revision");
+assert(manifest.version === "0.18.0", "manifest version matches the reader revision");
 assert(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version === manifest.version, "package version matches the manifest");
 assert(sidepanelHtml.includes(`v${manifest.version}`), "settings dialog shows the current version");
 assert(sidepanel.includes(`"${manifest.version}"`), "side panel falls back to the current version");
@@ -300,6 +301,9 @@ assert(observeBaseline({
 }).some((item) => item.includes("中位数")), "baseline uses median");
 const llm = readFileSync(new URL("../src/lib/llm.js", import.meta.url), "utf8");
 assert(llm.includes("stream: true"), "model calls stream until the full answer arrives");
+assert(!llm.includes("请先填写 API Key"), "local model endpoints can leave the API key empty");
+assert(!requestHeaders({ apiKey: "" }).Authorization, "empty API keys skip the Authorization header");
+assert(requestHeaders({ apiKey: "sk-test" }).Authorization === "Bearer sk-test", "filled API keys still send a Bearer token");
 assert(llm.includes("readSseCompletion"), "model stream is consumed to completion");
 assert(llm.includes("generateImage"), "model helper can generate images");
 assert(llm.includes("/image_generation"), "MiniMax image generation uses the image endpoint");
@@ -462,6 +466,13 @@ assert(sidepanel.includes('row.className = "btn-group connected"'), "list card a
 assert(sidepanel.includes('labeledField("备注"'), "bookmark cards label the note, tag, and status fields");
 assert(sidepanelHtml.includes('aria-label="收藏整理"'), "bookmark tools sit in a standard button group");
 assert(sidepanel.includes("分析已写入分析区"), "analyze results stay in the analysis pane");
+assert(!sidepanel.includes('switchTab("ops");\n      syncButtonGroups();\n    } else if (action === "variants"'), "analyze no longer jumps away from the current page");
+assert(sidepanelHtml.includes('aria-label="快捷搜索"') && sidepanelHtml.includes('aria-label="搜索结果操作"'), "similar search actions use button groups");
+assert(sidepanelHtml.includes('id="copyImagePromptBtn"'), "failed image generation can copy the last prompt");
+assert(sidepanelHtml.includes('id="toggleApiKeyBtn"'), "settings can reveal the API key");
+assert(sidepanelHtml.includes('id="clearLocalDataBtn"'), "library can clear local records without removing the API key");
+assert(content.includes("confirm-overwrite"), "fill asks before overwriting unsent composer text");
+assert(backupSummary({ version: "0.18.0", library: [1] }).includes("版本 0.18.0"), "backup summary shows the export version");
 assert(llm.includes("include_usage"), "streamed completions request token usage");
 assert(outlineSourceText("a".repeat(2000)).includes("材料提纲"), "long source text is outlined before prompting");
 assert(hasPageContent({ tweetText: "正文" }), "normalized page context treats tweet text as readable");

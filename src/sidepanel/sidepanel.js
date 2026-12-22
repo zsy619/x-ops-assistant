@@ -194,6 +194,9 @@ const els = {
   variantChips: document.getElementById("variantChips"),
   analysisPane: document.getElementById("analysisPane"),
   analysisToDraftBtn: document.getElementById("analysisToDraftBtn"),
+  copyImagePromptBtn: document.getElementById("copyImagePromptBtn"),
+  toggleApiKeyBtn: document.getElementById("toggleApiKeyBtn"),
+  clearLocalDataBtn: document.getElementById("clearLocalDataBtn"),
   skipProofImageBtn: document.getElementById("skipProofImageBtn"),
   voicePreset: document.getElementById("voicePreset"),
   settingsImageModel: document.getElementById("settingsImageModel"),
@@ -750,6 +753,10 @@ function bindWorkspace() {
     if (event.target === els.commandOverlay) closeCommandPalette();
   });
   els.commandInput?.addEventListener("input", renderCommandList);
+  els.commandInput?.addEventListener("keydown", onCommandPaletteKey);
+  els.toggleApiKeyBtn?.addEventListener("click", toggleApiKeyVisibility);
+  els.clearLocalDataBtn?.addEventListener("click", () => runSafe(clearLocalData));
+  els.copyImagePromptBtn?.addEventListener("click", () => runSafe(copyDraftImagePrompt));
   els.commandOverlay?.addEventListener("keydown", (event) => trapDialogFocus(els.commandOverlay, event));
   els.exportWatchBtn?.addEventListener("click", () => runSafe(exportWatchLog));
   els.surfaceGrid?.addEventListener("click", (event) => {
@@ -816,6 +823,7 @@ function markAdvancedControls() {
     "#pane-post .tool-group",
     "#pane-replies .tool-card",
     "#pane-similar .chip-actions",
+    "#pane-similar .search-action-groups",
     "#pane-similar .advanced-filters",
     "#pane-library .chip-actions",
     "#pane-ops .tool-card",
@@ -824,7 +832,6 @@ function markAdvancedControls() {
   document.querySelectorAll(selectors.join(",")).forEach((node) => node.classList.add("is-advanced"));
   document.getElementById("voicePreset")?.closest(".field")?.classList.add("is-advanced");
   document.getElementById("pipelineBtn")?.classList.add("is-advanced");
-  document.getElementById("analyzeBtn")?.classList.add("is-advanced");
 }
 
 function applyButtonHints() {
@@ -873,7 +880,10 @@ async function saveSimpleMode(enabled) {
 
 function applySimpleMode(enabled) {
   document.body.dataset.simple = enabled ? "1" : "0";
-  if (els.simpleToggle) els.simpleToggle.textContent = enabled ? "全部功能" : "简洁模式";
+  if (els.simpleToggle) {
+    els.simpleToggle.textContent = enabled ? "全部功能" : "简洁模式";
+    els.simpleToggle.setAttribute("aria-pressed", enabled ? "true" : "false");
+  }
   syncButtonGroups();
 }
 
@@ -900,7 +910,7 @@ function bindChrome() {
     setQuickStep(3);
     document.getElementById("output")?.focus();
   });
-  els.stepFill?.addEventListener("click", () => runSafe(() => fillComposer("post")));
+  els.stepFill?.addEventListener("click", () => runSafe(() => fillComposer(document.body.dataset.view === "replies" ? "reply" : "post")));
   setQuickStep(1);
   markAdvancedControls();
   applyButtonHints();
@@ -1071,7 +1081,7 @@ function applyTheme(mode) {
 }
 
 function showVersion() {
-  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.17.1";
+  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.18.0";
   if (els.appVersion) els.appVersion.textContent = `v${version}`;
 }
 
@@ -1175,7 +1185,7 @@ async function openSettingsDialog() {
   try {
     const settings = await send("GET_SETTINGS");
     applySettingsForm(settings);
-    (settings.apiKey ? els.settingsModel : els.settingsApiKey).focus();
+    (settings.baseUrl && settings.model ? els.settingsModel : els.settingsBaseUrl).focus();
   } catch (error) {
     setSettingsStatus(error.message || String(error), true);
   }
@@ -1300,6 +1310,10 @@ function updateViewChrome(view) {
         : VIEW_HINTS[view] || VIEW_HINTS.post;
   }
   syncButtonGroups();
+  if (els.stepFill) {
+    els.stepFill.textContent = view === "replies" ? "4 填入回复" : "4 填入";
+    els.stepFill.title = view === "replies" ? "把草稿写入当前帖回复框" : "把草稿写入 X 发帖框";
+  }
   els.output.placeholder = view === "replies"
     ? "评论草稿会出现在这里。你可以改完再发送。"
     : "生成结果会出现在这里。你可以改完再发送。";
@@ -1311,7 +1325,7 @@ async function refreshSettings() {
   els.tone.value = settings.tone || "builder";
   postLimit = Number(settings.postLimit) === 25000 ? 25000 : 280;
   if (typeof settings.instruction === "string") els.instruction.value = settings.instruction;
-  if (!settings.apiKey || !settings.baseUrl || !settings.model) {
+  if (!settings.baseUrl || !settings.model) {
     setStatus("未配置模型", "bad");
     if (els.setupBanner) els.setupBanner.hidden = false;
     return settings;
@@ -1368,6 +1382,7 @@ async function refreshContext(options = {}) {
     applyContext(result);
     els.contextBody.classList.add("expanded");
     setQuickStep(2);
+    runSafe(() => markChecklist("read"));
     setHint(
       result.tweetText
         ? result.sourceKind && result.sourceKind !== "x"
@@ -1812,12 +1827,19 @@ async function generate(action) {
       context: generationContext,
       instruction: lockedGenerationContext?.instruction || els.instruction.value.trim(),
       signal: generationAbort.signal,
-      onDelta: ["analyze", "risk", "check", "digest", "faq", "dissent", "facts", "keywords", "reply"].includes(action)
+      onDelta: ["keywords", "reply"].includes(action)
         ? null
-        : (text) => {
-            els.output.value = text;
-            updateCharCount();
-          },
+        : ["analyze", "risk", "check", "digest", "faq", "dissent", "facts"].includes(action)
+          ? (text) => {
+              if (els.analysisPane) {
+                els.analysisPane.hidden = false;
+                els.analysisPane.textContent = text;
+              }
+            }
+          : (text) => {
+              els.output.value = text;
+              updateCharCount();
+            },
     });
     const draftText = formatPublishDraft(action, result.text, generationContext);
     if (action === "keywords") {
@@ -1838,7 +1860,7 @@ async function generate(action) {
         els.analysisPane.textContent = draftText;
       }
       if (els.analysisToDraftBtn) els.analysisToDraftBtn.hidden = false;
-      switchTab("ops");
+      syncButtonGroups();
     } else if (action === "variants" || action === "hook" || action === "headlines") {
       renderVariantChips(draftText);
       els.output.value = firstVariant(draftText) || draftText;
@@ -1864,6 +1886,9 @@ async function generate(action) {
           }
         }
       }
+    }
+    if (!["analyze", "risk", "check", "digest", "faq", "dissent", "facts", "keywords"].includes(action)) {
+      runSafe(() => markChecklist("draft"));
     }
     await rememberDraftHistory(action, els.output.value || draftText);
     await logOp(ACTION_LABELS[action] || action, activeGenerationContext()?.tweetUrl || "");
@@ -1951,15 +1976,24 @@ function applyPreviewGenerate(action) {
     variants: "1. 先看评论再决定回什么。\n2. 同类帖用搜索，不靠刷首页。\n3. 发送前先确认草稿。",
     brand: "先看现场，再决定互动。侧栏只起草，发送仍由你确认。",
   };
-  els.output.value = samples[action] || samples.rewrite;
-  updateCharCount();
-  if (action === "recreate") {
-    if (selectedImageCount() === 0) renderDraftImages(null);
-    else renderDraftImages(previewDraftImages(els.output.value));
+  const analysisActions = ["analyze", "digest", "faq", "dissent", "facts", "risk", "check"];
+  if (analysisActions.includes(action)) {
+    if (els.analysisPane) {
+      els.analysisPane.hidden = false;
+      els.analysisPane.textContent = samples[action] || "";
+    }
+    if (els.analysisToDraftBtn) els.analysisToDraftBtn.hidden = false;
+    syncButtonGroups();
+  } else {
+    els.output.value = samples[action] || samples.rewrite;
+    updateCharCount();
+    if (action === "recreate") {
+      if (selectedImageCount() === 0) renderDraftImages(null);
+      else renderDraftImages(previewDraftImages(els.output.value));
+    }
   }
   els.modelMeta.textContent = "预览";
-  if (["analyze", "digest", "faq", "dissent", "facts", "risk", "check"].includes(action)) switchTab("ops");
-  setHint(["analyze", "digest", "faq", "dissent", "facts", "risk"].includes(action) ? "分析结果已写入草稿区。" : "草稿已生成。确认后再填入或发送。");
+  setHint(analysisActions.includes(action) ? "分析已写入分析区，不会覆盖可发布草稿。" : "草稿已生成。确认后再填入或发送。");
 }
 
 function renderReplyDrafts(text) {
@@ -2144,6 +2178,7 @@ async function searchSimilar() {
   }
   try {
     await send("SAVE_SEARCH", { query });
+    runSafe(() => markChecklist("search"));
     await renderSavedSearches();
     const keepSource = Boolean(currentContext?.sourceKind && currentContext.sourceKind !== "x");
     const result = await send("SEARCH_X", { query, latest: searchTab !== "top", active: !keepSource });
@@ -2248,6 +2283,13 @@ async function fillComposer(mode, options = {}) {
   }
   const fillText = plan.text;
   const images = mode === "reply" ? [] : await draftImagesForPublish();
+  if (mode === "post" && plan.parts.length < 2 && xWeightedLength(fillText) > postLimit) {
+    const proceed = await confirmAction("草稿超过当前额度", `当前加权 ${xWeightedLength(fillText)} / ${postLimit}。建议先拆成线程。仍要填入当前全文？`);
+    if (!proceed) {
+      setHint("已取消填入。可先点「扩成线程」或「拆线程」。", true);
+      return;
+    }
+  }
   const ok = await confirmAction(
     mode === "reply" ? "确认写入回复框？" : "确认写入发帖弹窗？",
     previewMode
@@ -2272,11 +2314,22 @@ async function fillComposer(mode, options = {}) {
       type: "FILL_COMPOSER",
       payload: { text: fillText, mode, images, alt: draftImageState?.alt || "" },
     });
+    if (response?.ok && response.result?.step === "confirm-overwrite") {
+      const overwrite = await confirmAction("覆盖输入框里的内容？", response.result.reason || "输入框里已有未发送内容。确认后才会覆盖。");
+      if (!overwrite) {
+        setHint("已取消填入。输入框里的原文还在。");
+        return;
+      }
+      response = await sendComposerPayload(tab.id, {
+        type: "FILL_COMPOSER",
+        payload: { text: fillText, mode, images, alt: draftImageState?.alt || "", overwrite: true },
+      });
+    }
     if (response?.ok && !response.result?.filled) {
       await new Promise((resolve) => setTimeout(resolve, 1200));
       response = await sendComposerPayload(tab.id, {
         type: "FILL_COMPOSER",
-        payload: { text: fillText, mode, images, alt: draftImageState?.alt || "" },
+        payload: { text: fillText, mode, images, alt: draftImageState?.alt || "", overwrite: true },
       });
     }
     if (!response?.ok) throw new Error(response?.error || "填入失败");
@@ -2295,10 +2348,11 @@ async function fillComposer(mode, options = {}) {
             : images.length
               ? `${step}${threadNote}${response.result?.mediaReason || "文字已写入发帖弹窗，但配图没有插入。"}${altNote}`
               : `${step}${threadNote}已写入发帖弹窗，请你再确认是否发送。`
-        : `${step}${response.result?.reason || "填入失败"}`
+        : `${step}${response.result?.reason || "填入失败"}。可点「复制」后手动粘贴。`,
+      !response.result?.filled
     );
   } catch (error) {
-    setHint(error.message || "当前页无法填入，请手动粘贴。", true);
+    setHint(`${error.message || "当前页无法填入"}。可点「复制」后手动粘贴。`, true);
   }
 }
 
@@ -2369,6 +2423,7 @@ async function saveCurrentMaterial() {
     tag: currentContext?.sourceKind && currentContext.sourceKind !== "x" ? currentContext.sourceKind : "x",
   });
   await renderLibrary();
+  runSafe(() => markChecklist("save"));
   setHint("已把当前材料收入素材库。");
 }
 
@@ -2395,6 +2450,7 @@ async function saveOutput() {
     tag: els.libraryTagInput?.value.trim() || (currentContext?.sourceKind && currentContext.sourceKind !== "x" ? currentContext.sourceKind : ""),
   });
   await renderLibrary();
+  runSafe(() => markChecklist("save"));
   setHint("已收入素材库。");
 }
 
@@ -2902,7 +2958,7 @@ async function draftImagesForPublish() {
   }
   if (!previewMode) {
     try {
-      await chrome.storage.session.set({ "xops.pendingImages": ready });
+      await chrome.storage.session.set({ "xops.pendingImages": { savedAt: Date.now(), images: ready } });
     } catch {
       // Older Chrome builds still receive images through the tab message.
     }
@@ -2928,6 +2984,48 @@ async function copyDraftImageAlt() {
   if (!alt) return setHint("还没有配图说明。", true);
   await navigator.clipboard.writeText(alt);
   setHint("已复制配图说明。");
+}
+
+async function copyDraftImagePrompt() {
+  const prompt = lastImagePrompts[0] || draftImageState?.prompt || "";
+  if (!prompt) return setHint("还没有配图提示词。可先点「重配图」。", true);
+  await navigator.clipboard.writeText(prompt);
+  setHint("已复制配图提示词。");
+}
+
+function toggleApiKeyVisibility() {
+  if (!els.settingsApiKey || !els.toggleApiKeyBtn) return;
+  const hidden = els.settingsApiKey.type === "password";
+  els.settingsApiKey.type = hidden ? "text" : "password";
+  els.toggleApiKeyBtn.textContent = hidden ? "隐藏" : "显示";
+  els.toggleApiKeyBtn.setAttribute("aria-pressed", hidden ? "true" : "false");
+}
+
+async function clearLocalData() {
+  const ok = await confirmAction("清除本机素材和记录？", "会删除素材、收藏、草稿历史、搜索记录和观察。API Key 和模型设置会保留。");
+  if (!ok) return setHint("已取消清除。");
+  if (previewMode) return setHint("预览模式不会清除本机数据。");
+  await send("CLEAR_LOCAL_DATA");
+  await renderLibrary();
+  await renderBookmarks();
+  await renderOpsHome();
+  setHint("已清除本机素材和记录。API Key 仍保留。");
+}
+
+function onCommandPaletteKey(event) {
+  const buttons = [...(els.commandList?.querySelectorAll("button") || [])];
+  if (!buttons.length) return;
+  const index = buttons.indexOf(document.activeElement);
+  if (event.key === "ArrowDown") {
+    event.preventDefault();
+    buttons[Math.min(buttons.length - 1, index + 1)]?.focus();
+  } else if (event.key === "ArrowUp") {
+    event.preventDefault();
+    buttons[Math.max(0, index <= 0 ? 0 : index - 1)]?.focus();
+  } else if (event.key === "Enter" && index < 0) {
+    event.preventDefault();
+    buttons[0]?.click();
+  }
 }
 
 function isXUrl(url) {
@@ -3177,10 +3275,12 @@ function setHint(text, isError = false) {
   els.hint.textContent = text;
   els.hint.dataset.locked = "1";
   els.hint.style.color = isError ? "var(--bad)" : "";
+  els.hint.setAttribute("aria-live", isError ? "assertive" : "polite");
   if (els.snackbar) {
     els.snackbar.hidden = false;
     els.snackbar.textContent = text;
     els.snackbar.dataset.kind = isError ? "bad" : "ok";
+    els.snackbar.setAttribute("aria-live", isError ? "assertive" : "polite");
     clearTimeout(setHint.timer);
     setHint.timer = setTimeout(() => {
       els.snackbar.hidden = true;
@@ -3750,14 +3850,22 @@ async function fillQuote() {
   if (previewMode) return setHint("预览模式不会打开引用框。");
   const tab = await getPostTab();
   await focusTab(tab.id);
-  const response = await sendComposerPayload(tab.id, { type: "OPEN_QUOTE", payload: { text, images } });
+  let response = await sendComposerPayload(tab.id, { type: "OPEN_QUOTE", payload: { text, images } });
+  if (response?.ok && response.result?.step === "confirm-overwrite") {
+    const overwrite = await confirmAction("覆盖引用框里的内容？", response.result.reason || "引用框里已有未发送内容。确认后才会覆盖。");
+    if (!overwrite) return setHint("已取消引用。引用框里的原文还在。");
+    response = await sendComposerPayload(tab.id, { type: "OPEN_QUOTE", payload: { text, images, overwrite: true } });
+  }
   if (!response?.ok) throw new Error(response?.error || "引用失败");
   setHint(
     response.result?.opened
-      ? response.result?.attached
-        ? `已写入引用框，并插入 ${response.result.attached} 张配图。请你再确认是否发送。`
-        : "已写入引用框，请你再确认是否发送。"
-      : response.result?.reason
+      ? response.result?.filled === false
+        ? `${response.result?.reason || "引用框没有写入完整草稿。"}可点「复制」后手动粘贴。`
+        : response.result?.attached
+          ? `已写入引用框，并插入 ${response.result.attached} 张配图。请你再确认是否发送。`
+          : "已写入引用框，请你再确认是否发送。"
+      : response.result?.reason,
+    Boolean(response.result?.opened && response.result?.filled === false)
   );
 }
 
@@ -4095,6 +4203,7 @@ async function compressImageSrc(src, spec) {
 
 async function exportFullBackup() {
   const payload = previewMode ? {} : await send("EXPORT_BACKUP");
+  payload.version = globalThis.chrome?.runtime?.getManifest?.().version || "0.18.0";
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -4108,7 +4217,10 @@ async function exportFullBackup() {
 async function importFullBackup() {
   const file = els.importBackupFile?.files?.[0];
   if (!file) return;
-  const payload = JSON.parse(await file.text());
+  const raw = await file.text();
+  if (raw.length > 8_000_000) throw new Error("备份文件过大，已停止导入。");
+  const payload = JSON.parse(raw);
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("备份文件格式不对。");
   const ok = await confirmAction("确认导入这份备份？", `${backupSummary(payload)}\n导入会覆盖本机素材、收藏和草稿。API Key 不会被改掉。`);
   if (!ok) {
     els.importBackupFile.value = "";
@@ -4150,6 +4262,9 @@ const COMMANDS = [
   ["改写成 X", () => runSafe(() => generate("recreate"))],
   ["搜索同类帖", () => runSafe(searchSimilar)],
   ["打开设置", () => runSafe(openSettingsDialog)],
+  ["分析当前材料", () => runSafe(() => generate("analyze"))],
+  ["填入发帖", () => runSafe(() => fillComposer("post"))],
+  ["复制草稿", () => runSafe(copyOutput)],
   ["打开来源页", () => runSafe(() => openUrl(currentContext?.tweetUrl || currentContext?.url))],
   ["停止生成", cancelGeneration],
   ["每周复盘", () => runSafe(showWeeklyRecap)],
