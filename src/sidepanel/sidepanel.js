@@ -170,6 +170,11 @@ const PREVIEW_CONTEXT = {
 
 const els = {
   llmStatus: document.getElementById("llmStatus"),
+  simpleToggle: document.getElementById("simpleToggle"),
+  stepRefresh: document.getElementById("stepRefresh"),
+  stepRewrite: document.getElementById("stepRewrite"),
+  stepDraft: document.getElementById("stepDraft"),
+  stepFill: document.getElementById("stepFill"),
   openOptions: document.getElementById("openOptions"),
   themeSwitch: document.getElementById("themeSwitch"),
   appVersion: document.getElementById("appVersion"),
@@ -801,12 +806,85 @@ function bindWorkspace() {
   });
 }
 
+const SIMPLE_KEY = "xops.simpleUi";
+
+function markAdvancedControls() {
+  const selectors = [
+    ".more-actions",
+    "#pane-post .tool-group",
+    "#pane-replies .tool-card",
+    "#pane-similar .chip-actions",
+    "#pane-similar .advanced-filters",
+    "#pane-library .chip-actions",
+    "#pane-ops .tool-card",
+    ".prefs-row",
+  ];
+  document.querySelectorAll(selectors.join(",")).forEach((node) => node.classList.add("is-advanced"));
+  document.getElementById("voicePreset")?.closest(".field")?.classList.add("is-advanced");
+  document.getElementById("pipelineBtn")?.classList.add("is-advanced");
+  document.getElementById("analyzeBtn")?.classList.add("is-advanced");
+}
+
+function applyButtonHints() {
+  const hints = {
+    stepRefresh: "读取当前页面正文",
+    stepRewrite: "把当前材料改成可发的 X 草稿",
+    stepDraft: "跳到草稿，先看再发",
+    stepFill: "把草稿写入 X 发帖框",
+    recreateBtn: "主操作：改写成 X",
+    refreshContext: "重新读取当前页",
+    fillPostBtn: "写入发帖框，不直接发送",
+    sendPostBtn: "确认后发送",
+    simpleToggle: "切换简洁模式和全部功能",
+    saveSourceBtn: "把当前正文存进素材库",
+    copyBtn: "复制草稿",
+    undoDraftBtnBar: "回到上一版草稿和配图",
+  };
+  for (const [id, hint] of Object.entries(hints)) {
+    document.getElementById(id)?.setAttribute("title", hint);
+  }
+  document.querySelectorAll("button").forEach((button) => {
+    if (!button.title && button.textContent.trim()) button.title = button.textContent.trim();
+  });
+}
+
+async function loadSimpleMode() {
+  let stored = "1";
+  try {
+    stored = previewMode
+      ? localStorage.getItem(SIMPLE_KEY) || "1"
+      : (await chrome.storage.local.get(SIMPLE_KEY))[SIMPLE_KEY] ?? "1";
+  } catch {
+    stored = "1";
+  }
+  applySimpleMode(stored !== "0");
+}
+
+async function saveSimpleMode(enabled) {
+  applySimpleMode(enabled);
+  if (previewMode) localStorage.setItem(SIMPLE_KEY, enabled ? "1" : "0");
+  else await chrome.storage.local.set({ [SIMPLE_KEY]: enabled ? "1" : "0" });
+}
+
+function applySimpleMode(enabled) {
+  document.body.dataset.simple = enabled ? "1" : "0";
+  if (els.simpleToggle) els.simpleToggle.textContent = enabled ? "全部功能" : "简洁模式";
+}
+
 function bindChrome() {
   els.themeSwitch?.addEventListener("click", (event) => {
     const button = event.target.closest("button[data-theme-choice]");
     if (button) saveTheme(button.dataset.themeChoice);
   });
   els.llmStatus?.addEventListener("click", () => openSettingsDialog());
+  els.simpleToggle?.addEventListener("click", () => runSafe(() => saveSimpleMode(document.body.dataset.simple !== "1")));
+  els.stepRefresh?.addEventListener("click", () => runSafe(() => refreshContext({ interactive: true })));
+  els.stepRewrite?.addEventListener("click", () => runSafe(() => generate("recreate")));
+  els.stepDraft?.addEventListener("click", () => document.getElementById("output")?.focus());
+  els.stepFill?.addEventListener("click", () => runSafe(() => fillComposer("post")));
+  markAdvancedControls();
+  applyButtonHints();
+  loadSimpleMode();
 }
 
 async function loadTheme() {
@@ -1894,7 +1972,7 @@ function setGenerationBusyLabel(label) {
 function applyBusyChrome(label) {
   const active = busyDepth > 0;
   busy = active;
-  const keep = new Set(["openOptions", "closeSettings", "llmStatus", "confirmCancel", "confirmOk", "cancelGenerateBtn"]);
+  const keep = new Set(["openOptions", "closeSettings", "llmStatus", "confirmCancel", "confirmOk", "cancelGenerateBtn", "simpleToggle"]);
   document.querySelectorAll("button").forEach((button) => {
     if (keep.has(button.id) || button.dataset.tab || button.dataset.themeChoice) return;
     button.disabled = active;

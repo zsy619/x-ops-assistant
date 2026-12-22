@@ -18,6 +18,7 @@
           <p class="brand-sub">当前材料工作台</p>
         </div>
       </div>
+      <button id="simpleToggle" class="text-btn" type="button">全部功能</button>
       <button id="llmStatus" class="status-pill" type="button">尚未配置</button>
       <button id="openOptions" class="icon-btn" type="button" aria-label="设置">
         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -48,6 +49,13 @@
         <span>运营</span>
       </button>
     </nav>
+
+    <ol id="quickSteps" class="quick-steps">
+      <li><button id="stepRefresh" type="button">1 刷新</button></li>
+      <li><button id="stepRewrite" type="button">2 改写成 X</button></li>
+      <li><button id="stepDraft" type="button">3 看草稿</button></li>
+      <li><button id="stepFill" type="button">4 填入</button></li>
+    </ol>
 
     <div id="setupBanner" class="banner" hidden>
       <span>还没有配置模型。先打开设置，保存接口后再生成草稿。</span>

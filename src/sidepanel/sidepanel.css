@@ -43,12 +43,32 @@ button:disabled {
 
 .app-header {
   display: grid;
-  grid-template-columns: 1fr auto auto;
+  grid-template-columns: 1fr auto auto auto;
   align-items: center;
   gap: 8px;
   min-height: 64px;
   padding: 8px 8px 8px 16px;
   background: var(--md-sys-color-surface);
+}
+
+.quick-steps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin: 0;
+  padding: 0 12px 8px;
+  list-style: none;
+}
+
+.quick-steps button {
+  width: 100%;
+  min-height: 36px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+body[data-simple="1"] .is-advanced {
+  display: none !important;
 }
 
 .brand {
