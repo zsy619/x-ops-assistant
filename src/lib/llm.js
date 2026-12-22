@@ -2,8 +2,8 @@ export async function chatCompletion(settings, messages, options = {}) {
   assertSettings(settings);
 
   const endpoint = joinUrl(normalizeBaseUrl(settings.baseUrl), "/chat/completions");
-  const timeout = AbortSignal.timeout(120000);
-  const signal = mergeSignals(options.signal, timeout);
+  const timeout = createRequestTimeout({ idleMs: 120000, overallMs: 600000 });
+  const signal = mergeSignals(options.signal, timeout.signal);
   const payload = {
     model: settings.model,
     temperature: finiteTemperature(options.temperature ?? settings.temperature),
@@ -15,23 +15,30 @@ export async function chatCompletion(settings, messages, options = {}) {
     response = await postChat(endpoint, settings, { ...payload, stream_options: { include_usage: true } }, signal);
     if (!response.ok && (response.status === 400 || response.status === 422)) {
       await response.text();
+      timeout.bump();
       response = await postChat(endpoint, settings, payload, signal);
     }
   } catch (error) {
+    timeout.clear();
     if (error?.message?.startsWith("大模型接口返回")) throw error;
-    if (options.signal?.aborted) throw new Error("已停止生成。");
-    if (error?.name === "TimeoutError" || error?.name === "AbortError") {
-      throw new Error("大模型接口超过 2 分钟没有返回。请检查网络、模型名，或稍后再试。");
-    }
-    throw error;
+    throw normalizeAbortError(error, options.signal, timeout);
   }
 
   if (!response.ok) {
+    timeout.clear();
     const raw = await response.text();
     throw new Error(`大模型接口返回 ${response.status}：${readErrorDetail(raw, response.statusText)}`);
   }
 
-  const result = await readCompletion(response, settings.model, options.onDelta, options.signal);
+  let result;
+  try {
+    timeout.bump();
+    result = await readCompletion(response, settings.model, options.onDelta, signal, timeout.bump);
+  } catch (error) {
+    throw normalizeAbortError(error, options.signal, timeout);
+  } finally {
+    timeout.clear();
+  }
   if (!result.text) {
     throw new Error("大模型接口没有返回可用文本。请检查模型名和接口兼容性。");
   }
@@ -45,15 +52,20 @@ export async function generateImage(settings, prompt, count = 1, options = {}) {
   const total = Math.min(4, Math.max(1, Number(count) || 1));
   const spec = options.spec || null;
   const baseUrl = normalizeBaseUrl(settings.baseUrl);
-  const images = isMiniMaxBase(baseUrl)
-    ? await generateMiniMaxImage(settings, baseUrl, text, total, spec, options.signal)
-    : await generateOpenAiImage(settings, baseUrl, text, total, spec, options.signal);
+  const timeout = AbortSignal.timeout(180000);
+  let images;
+  try {
+    images = isMiniMaxBase(baseUrl)
+      ? await generateMiniMaxImage(settings, baseUrl, text, total, spec, options.signal, timeout)
+      : await generateOpenAiImage(settings, baseUrl, text, total, spec, options.signal, timeout);
+  } catch (error) {
+    throw normalizeAbortError(error, options.signal, timeout);
+  }
   if (!images.length) throw new Error("生图接口没有返回可用图片。");
   return { images, prompt: text };
 }
 
-async function generateMiniMaxImage(settings, baseUrl, prompt, count, spec, userSignal) {
-  const timeout = AbortSignal.timeout(120000);
+async function generateMiniMaxImage(settings, baseUrl, prompt, count, spec, userSignal, timeout) {
   const response = await fetch(joinUrl(baseUrl, "/image_generation"), {
     method: "POST",
     headers: requestHeaders(settings),
@@ -87,7 +99,7 @@ async function generateMiniMaxImage(settings, baseUrl, prompt, count, spec, user
   return images.slice(0, count);
 }
 
-async function generateOpenAiImage(settings, baseUrl, prompt, count, spec, userSignal) {
+async function generateOpenAiImage(settings, baseUrl, prompt, count, spec, userSignal, timeout) {
   const model = settings.imageModel || (/dall-e|gpt-image|image/i.test(settings.model) ? settings.model : "dall-e-3");
   const batch = /dall-e-3/i.test(model) ? 1 : count;
   const images = [];
@@ -95,7 +107,7 @@ async function generateOpenAiImage(settings, baseUrl, prompt, count, spec, userS
     const response = await fetch(joinUrl(baseUrl, "/images/generations"), {
       method: "POST",
       headers: requestHeaders(settings),
-      signal: mergeSignals(userSignal, AbortSignal.timeout(120000)),
+      signal: mergeSignals(userSignal, timeout),
       body: JSON.stringify({
         model,
         prompt: prompt.slice(0, 1500),
@@ -138,7 +150,7 @@ export async function testConnection(settings) {
   return result;
 }
 
-async function readCompletion(response, fallbackModel, onDelta, signal) {
+async function readCompletion(response, fallbackModel, onDelta, signal, onActivity) {
   const contentType = response.headers.get("content-type") || "";
   if (contentType.includes("application/json") && !contentType.includes("event-stream")) {
     return parseJsonCompletion(await response.text(), fallbackModel);
@@ -146,10 +158,10 @@ async function readCompletion(response, fallbackModel, onDelta, signal) {
   if (!response.body) {
     return parseMaybeSse(await response.text(), fallbackModel);
   }
-  return readSseCompletion(response.body, fallbackModel, onDelta, signal);
+  return readSseCompletion(response.body, fallbackModel, onDelta, signal, onActivity);
 }
 
-async function readSseCompletion(body, fallbackModel, onDelta, signal) {
+async function readSseCompletion(body, fallbackModel, onDelta, signal, onActivity) {
   const options = { signal };
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -166,10 +178,11 @@ async function readSseCompletion(body, fallbackModel, onDelta, signal) {
       } catch {
         // reader may already be closed
       }
-      throw new Error("已停止生成。");
+      throw abortErrorFrom(options.signal);
     }
     const { done, value } = await reader.read();
     if (done) break;
+    if (typeof onActivity === "function") onActivity();
     const chunk = decoder.decode(value, { stream: true });
     raw += chunk;
     buffer += chunk;
@@ -318,9 +331,56 @@ async function postChat(endpoint, settings, body, signal) {
 function mergeSignals(userSignal, timeout) {
   if (!userSignal) return timeout;
   const controller = new AbortController();
-  const abort = () => controller.abort();
-  if (userSignal.aborted || timeout.aborted) controller.abort();
-  userSignal.addEventListener("abort", abort, { once: true });
-  timeout.addEventListener("abort", abort, { once: true });
+  const abortFrom = (source) => controller.abort(source?.reason);
+  if (userSignal.aborted) abortFrom(userSignal);
+  else if (timeout.aborted) abortFrom(timeout);
+  userSignal.addEventListener("abort", () => abortFrom(userSignal), { once: true });
+  timeout.addEventListener("abort", () => abortFrom(timeout), { once: true });
   return controller.signal;
+}
+
+function createRequestTimeout({ idleMs = 120000, overallMs = 600000 } = {}) {
+  const controller = new AbortController();
+  let idleTimer = 0;
+  let overallTimer = 0;
+  const timeoutError = () => new DOMException("The operation timed out.", "TimeoutError");
+  const clear = () => {
+    clearTimeout(idleTimer);
+    clearTimeout(overallTimer);
+  };
+  const bump = () => {
+    if (controller.signal.aborted) return;
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => controller.abort(timeoutError()), idleMs);
+  };
+  overallTimer = setTimeout(() => controller.abort(timeoutError()), overallMs);
+  bump();
+  controller.signal.addEventListener("abort", clear, { once: true });
+  return {
+    signal: controller.signal,
+    get aborted() {
+      return controller.signal.aborted;
+    },
+    get reason() {
+      return controller.signal.reason;
+    },
+    bump,
+    clear,
+  };
+}
+
+function abortErrorFrom(signal) {
+  if (signal?.reason instanceof Error) return signal.reason;
+  return new DOMException("signal is aborted without reason", "AbortError");
+}
+
+function normalizeAbortError(error, userSignal, timeout) {
+  if (userSignal?.aborted) return new Error("已停止生成。");
+  if (timeout?.aborted || error?.name === "TimeoutError" || timeout?.reason?.name === "TimeoutError") {
+    return new Error("大模型接口长时间没有返回新内容。请检查网络、模型名，或稍后再试。");
+  }
+  if (error?.name === "AbortError" || /aborted without reason|The operation was aborted/i.test(error?.message || "")) {
+    return new Error("生成被中断，请再试一次。");
+  }
+  return error;
 }

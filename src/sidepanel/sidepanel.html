@@ -118,8 +118,13 @@
           <option value="tech-zh">中文科技号</option>
         </select>
       </label>
+      <label class="field">
+        <span>口吻名称</span>
+        <input id="voicePresetName" type="text" placeholder="给自建口吻起名或改名" />
+      </label>
       <div class="btn-group connected" role="group" aria-label="口吻预设操作">
         <button id="saveVoicePresetBtn" class="outlined" type="button">保存当前口吻</button>
+        <button id="renameVoicePresetBtn" class="outlined" type="button">重命名口吻</button>
         <button id="deleteVoicePresetBtn" class="outlined" type="button">删除当前预设</button>
       </div>
       <div class="prefs-row">
@@ -731,7 +736,7 @@
         </div>
         <p id="settingsStatus" class="meta">保存后即可在侧栏生成草稿。</p>
         <p id="grantedOrigins" class="meta"></p>
-        <p id="appVersion" class="meta">v0.20.0</p>
+        <p id="appVersion" class="meta">v0.20.1</p>
         <p class="meta">不做：自动连发、批量互动、伪造截图证据。</p>
       </section>
     </div>

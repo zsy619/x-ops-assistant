@@ -3,7 +3,7 @@
   if (isSameLiveSession()) return;
   teardownPreviousSession();
 
-  const CONTENT_REV = "0.20.0";
+  const CONTENT_REV = "0.20.1";
   const MAX_WECHAT = 16000;
   const MAX_GITHUB = 48000;
   let lastSignature = "";

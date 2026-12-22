@@ -115,7 +115,7 @@ assert(content.includes("readTweetText"), "content script joins every visible po
 assert(content.includes("readViews"), "content script reads views from the status timestamp row");
 assert(content.includes('data-article-part="body"'), "content script reads current X articles");
 assert(content.includes("collectContextWhenReady"), "refresh waits for post or article text");
-assert(content.includes('CONTENT_REV = "0.20.0"'), "content script reports the reader revision");
+assert(content.includes('CONTENT_REV = "0.20.1"'), "content script reports the reader revision");
 const sourceReader = readFileSync(new URL("../src/content/source-reader.js", import.meta.url), "utf8");
 assert(sourceReader.includes("#js_content"), "source reader reads WeChat article bodies");
 assert(sourceReader.includes("github-file") && sourceReader.includes("/raw/"), "source reader reads GitHub files");
@@ -124,7 +124,7 @@ assert(sourceReader.includes("readZhihuPage") && sourceReader.includes("readGene
 assert(sourceReader.includes("readVideoPage") && sourceReader.includes("没有读到字幕"), "video sources only use visible title, description, and captions");
 assert(sourceReader.includes("joinedText"), "video captions join every visible subtitle segment");
 assert(sourceReader.includes('meta[name="${property}"]'), "source reader reads both Open Graph and name metadata");
-assert(sourceReader.includes('CONTENT_REV = "0.20.0"'), "source reader reports the reader revision");
+assert(sourceReader.includes('CONTENT_REV = "0.20.1"'), "source reader reports the reader revision");
 assert(sourceReader.includes("startTracking"), "source reader follows in-page navigation");
 assert(sourceReader.includes("emitGeneration"), "source reader ignores stale page reads after navigation");
 assert(sourceReader.includes("请打开一篇掘金文章后再刷新"), "source reader rejects Juejin homepages");
@@ -201,7 +201,7 @@ assert(sidepanelCss.includes("min-height: 0"), "side panel scroll region can shr
 assert(sidepanelCss.includes("::-webkit-scrollbar"), "side panel shows a visible scrollbar");
 assert(sidepanelCss.includes("overflow-y: scroll"), "side panel keeps the scrollbar visible");
 assert(sidepanelHtml.indexOf('class="scroll"') < sidepanelHtml.indexOf('class="context-strip"'), "current post sits inside the page scroll region");
-assert(manifest.version === "0.20.0", "manifest version matches the reader revision");
+assert(manifest.version === "0.20.1", "manifest version matches the reader revision");
 assert(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version === manifest.version, "package version matches the manifest");
 assert(sidepanelHtml.includes(`v${manifest.version}`), "settings dialog shows the current version");
 assert(sidepanel.includes(`"${manifest.version}"`), "side panel falls back to the current version");
@@ -375,7 +375,7 @@ const imagePromptMessages = buildMessages({
 assert(imagePromptMessages[1].content.includes("科技"), "image prompt task asks for a technology visual");
 assert(imagePromptMessages[1].content.includes("配图张数：2"), "image prompt task receives the requested image count");
 assert(sidepanel.includes("composeXImagePrompt"), "recreate composes an X-ready image prompt before generation");
-assert(readFileSync(new URL("../src/lib/llm.js", import.meta.url), "utf8").includes("AbortSignal.timeout(120000)"), "model calls time out instead of locking the side panel forever");
+assert(readFileSync(new URL("../src/lib/llm.js", import.meta.url), "utf8").includes("createRequestTimeout") && readFileSync(new URL("../src/lib/llm.js", import.meta.url), "utf8").includes("idleMs: 120000"), "model calls time out on idle streams instead of locking the side panel forever");
 assert(sidepanel.includes("parseImagePlan"), "recreate parses a multi-shot image plan");
 assert(detectSourceKind("https://mp.weixin.qq.com/s/demo") === "wechat", "WeChat article URLs are recognized");
 assert(detectSourceKind("https://github.com/owner/repo") === "github", "GitHub URLs are recognized");
@@ -477,7 +477,7 @@ assert(sidepanelHtml.includes('id="copyImagePromptBtn"'), "failed image generati
 assert(sidepanelHtml.includes('id="toggleApiKeyBtn"'), "settings can reveal the API key");
 assert(sidepanelHtml.includes('id="clearLocalDataBtn"'), "library can clear local records without removing the API key");
 assert(content.includes("confirm-overwrite"), "fill asks before overwriting unsent composer text");
-assert(backupSummary({ version: "0.20.0", library: [1] }).includes("版本 0.20.0"), "backup summary shows the export version");
+assert(backupSummary({ version: "0.20.1", library: [1] }).includes("版本 0.20.1"), "backup summary shows the export version");
 assert(sidepanelHtml.includes('id="copyAnalysisBtn"'), "analysis can be copied from the analysis pane");
 assert(sidepanelHtml.includes('id="retryAttachBtn"'), "failed image inserts can be retried");
 assert(sidepanelHtml.includes('id="threadProgress"'), "thread drafts show fill progress");
@@ -488,7 +488,11 @@ assert(sidepanel.includes("canReuseLastSuccessful") && sidepanel.includes("VERIF
 assert(sourceReader.includes("visibilitychange") && sourceReader.includes("onSourceVisibility"), "source reader pauses DOM observation in background tabs");
 assert(readFileSync(new URL("../scripts/audit-catalog.mjs", import.meta.url), "utf8").includes("manifest.version"), "catalog audit uses the current manifest version");
 assert(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts.test, "package exposes a test script");
-assert(llm.includes("include_usage") && llm.includes("postChat"), "streamed completions request token usage and can retry without stream options");
+assert(llm.includes("include_usage") && llm.includes("postChat") && llm.includes("normalizeAbortError"), "streamed completions request token usage, retry without stream options, and translate abort errors");
+assert(sidepanelHtml.includes('id="voicePresetName"') && sidepanelHtml.includes('id="renameVoicePresetBtn"'), "voice presets can be named and renamed in the side panel");
+assert(!sidepanel.includes('prompt("给这个口吻起个名字"'), "voice preset naming no longer uses a system prompt");
+assert(sidepanel.includes("重新打开黄金窗口提醒") && sidepanel.includes("xops.hideGolden"), "golden window reminder can be closed and reopened from extension storage");
+assert(content.includes("if (!savedAt || Date.now() - savedAt > 10 * 60 * 1000)"), "pending publish images expire even without a saved timestamp");
 assert(readFileSync(new URL("../src/options/options.js", import.meta.url), "utf8").includes("readSavedTemperature"), "options page keeps temperature 0");
 assert(outlineSourceText("a".repeat(2000)).includes("材料提纲"), "long source text is outlined before prompting");
 assert(hasPageContent({ tweetText: "正文" }), "normalized page context treats tweet text as readable");

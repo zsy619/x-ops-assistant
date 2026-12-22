@@ -3,7 +3,7 @@
   if (isSameLiveSession()) return;
   teardownPreviousSession();
 
-  const CONTENT_REV = "0.20.0";
+  const CONTENT_REV = "0.20.1";
   const CONTENT_MESSAGE_TYPES = new Set([
     "PING",
     "GET_PAGE_CONTEXT",
@@ -895,7 +895,7 @@ async function resolvePublishImages(images = []) {
     const pending = stored?.["xops.pendingImages"];
     const pendingImages = Array.isArray(pending) ? pending : Array.isArray(pending?.images) ? pending.images : [];
     const savedAt = Number(pending?.savedAt || 0);
-    if (savedAt && Date.now() - savedAt > 10 * 60 * 1000) {
+    if (!savedAt || Date.now() - savedAt > 10 * 60 * 1000) {
       await clearPublishImages();
       return [];
     }

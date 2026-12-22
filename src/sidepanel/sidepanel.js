@@ -201,7 +201,9 @@ const els = {
   draftHistoryFilter: document.getElementById("draftHistoryFilter"),
   resetChecklistBtn: document.getElementById("resetChecklistBtn"),
   saveVoicePresetBtn: document.getElementById("saveVoicePresetBtn"),
+  renameVoicePresetBtn: document.getElementById("renameVoicePresetBtn"),
   deleteVoicePresetBtn: document.getElementById("deleteVoicePresetBtn"),
+  voicePresetName: document.getElementById("voicePresetName"),
   grantedOrigins: document.getElementById("grantedOrigins"),
   copyImagePromptBtn: document.getElementById("copyImagePromptBtn"),
   toggleApiKeyBtn: document.getElementById("toggleApiKeyBtn"),
@@ -759,7 +761,7 @@ function bindWorkspace() {
   els.angleGapOpsBtn?.addEventListener("click", showAngleGap);
   els.angleGapSimilarBtn?.addEventListener("click", showAngleGap);
   els.hookLibraryBtn?.addEventListener("click", () => runSafe(showHookLibrary));
-  els.goldenWindowBtn?.addEventListener("click", showGoldenWindow);
+  els.goldenWindowBtn?.addEventListener("click", () => runSafe(showGoldenWindow));
   els.intervalBtn?.addEventListener("click", () => runSafe(showPostingInterval));
   els.copyFirstReplyBtn?.addEventListener("click", () => runSafe(copyFirstReply));
   els.fillFirstReplyBtn?.addEventListener("click", () => runSafe(fillFirstReply));
@@ -782,6 +784,7 @@ function bindWorkspace() {
   });
   els.resetChecklistBtn?.addEventListener("click", () => runSafe(resetChecklist));
   els.saveVoicePresetBtn?.addEventListener("click", () => runSafe(saveCurrentVoicePreset));
+  els.renameVoicePresetBtn?.addEventListener("click", () => runSafe(renameCurrentVoicePreset));
   els.deleteVoicePresetBtn?.addEventListener("click", () => runSafe(deleteCurrentVoicePreset));
   els.commandOverlay?.addEventListener("keydown", (event) => trapDialogFocus(els.commandOverlay, event));
   els.exportWatchBtn?.addEventListener("click", () => runSafe(exportWatchLog));
@@ -857,6 +860,7 @@ function markAdvancedControls() {
   ];
   document.querySelectorAll(selectors.join(",")).forEach((node) => node.classList.add("is-advanced"));
   document.getElementById("voicePreset")?.closest(".field")?.classList.add("is-advanced");
+  document.getElementById("voicePresetName")?.closest(".field")?.classList.add("is-advanced");
   document.querySelector('[aria-label="口吻预设操作"]')?.classList.add("is-advanced");
   document.getElementById("pipelineBtn")?.classList.add("is-advanced");
 }
@@ -1108,7 +1112,7 @@ function applyTheme(mode) {
 }
 
 function showVersion() {
-  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.20.0";
+  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.20.1";
   if (els.appVersion) els.appVersion.textContent = `v${version}`;
 }
 
@@ -1268,7 +1272,8 @@ async function saveSettingsFromDialog() {
     const payload = readSettingsForm();
     await authorizeSettings(payload.baseUrl);
     await send("SAVE_SETTINGS", payload);
-    await refreshSettings();
+    const settings = await refreshSettings();
+    applySettingsForm(settings);
     setSettingsStatus("已保存。可以继续测试连接，或关闭后回到侧栏生成草稿。");
   } catch (error) {
     setSettingsStatus(error.message || String(error), true);
@@ -2050,8 +2055,8 @@ async function generate(action) {
   } catch (error) {
     els.modelMeta.textContent = "";
     if (action === "keywords") renderKeywords(aiKeywords);
-    if (els.output.value.trim() && /停止生成/.test(error.message || "")) {
-      setHint("已停止生成。已写出的部分草稿还在。", true);
+    if (els.output.value.trim() && /停止生成|生成被中断/.test(error.message || "")) {
+      setHint(`${error.message} 已写出的部分草稿还在。`, true);
     } else {
       setHint(error.message || String(error), true);
     }
@@ -2484,8 +2489,22 @@ async function fillComposer(mode, options = {}) {
       await new Promise((resolve) => setTimeout(resolve, 1200));
       response = await sendComposerPayload(tab.id, {
         type: "FILL_COMPOSER",
-        payload: { text: fillText, mode, images, alt: draftImageState?.alt || "", overwrite: true },
+        payload: { text: fillText, mode, images, alt: draftImageState?.alt || "" },
       });
+      if (response?.ok && response.result?.step === "confirm-overwrite") {
+        const overwrite = await confirmAction("覆盖输入框里的内容？", response.result.reason || "输入框里已有未发送内容。确认后才会覆盖。");
+        if (!overwrite) {
+          threadFillIndex = previousIndex;
+          threadFillStarted = previousStarted;
+          updateCharCount();
+          setHint("已取消填入。输入框里的原文还在。");
+          return;
+        }
+        response = await sendComposerPayload(tab.id, {
+          type: "FILL_COMPOSER",
+          payload: { text: fillText, mode, images, alt: draftImageState?.alt || "", overwrite: true },
+        });
+      }
     }
     if (!response?.ok) throw new Error(response?.error || "填入失败");
     if (response.result?.filled) {
@@ -4068,7 +4087,8 @@ async function queueMentions() {
   renderInsight(pending.length ? pending.map((item) => `${classifyMention(item.text)} · ${item.author || ""}：${item.text}`) : ["没有待处理的提问、投诉、合作或采访。"]);
   if (!previewMode) {
     const stored = await send("GET_CHECKLIST");
-    await send("SAVE_CHECKLIST", { ...stored, mentions: false });
+    const scoped = checklistScopeState(stored);
+    await send("SAVE_CHECKLIST", writeChecklistScope(stored, { ...scoped, mentions: false }));
     await renderChecklist();
   }
   switchTab("ops");
@@ -4327,17 +4347,50 @@ async function showHookLibrary() {
   switchTab("ops");
 }
 
-function showGoldenWindow() {
+async function goldenWindowHidden() {
+  if (previewMode) return localStorage.getItem("xops.hideGolden") === "1";
+  const stored = await chrome.storage.local.get("xops.hideGolden");
+  if (stored["xops.hideGolden"] === true) return true;
   if (localStorage.getItem("xops.hideGolden") === "1") {
-    setHint("黄金窗口提醒已关闭。可在命令面板再次打开后重新启用。");
+    await chrome.storage.local.set({ "xops.hideGolden": true });
+    localStorage.removeItem("xops.hideGolden");
+    return true;
+  }
+  return false;
+}
+
+async function setGoldenWindowHidden(hidden) {
+  if (previewMode) {
+    if (hidden) localStorage.setItem("xops.hideGolden", "1");
+    else localStorage.removeItem("xops.hideGolden");
+    return;
+  }
+  await chrome.storage.local.set({ "xops.hideGolden": Boolean(hidden) });
+}
+
+async function showGoldenWindow() {
+  if (await goldenWindowHidden()) {
+    renderInsight(["黄金窗口提醒已关闭。"]);
+    const card = document.createElement("article");
+    card.className = "ops-card";
+    card.append(makeButton("重新打开黄金窗口提醒", "outlined", () => {
+      runSafe(async () => {
+        await setGoldenWindowHidden(false);
+        await showGoldenWindow();
+      });
+    }));
+    els.opsInsight?.append(card);
+    switchTab("ops");
     return;
   }
   renderInsight([...goldenWindowNotes(currentContext || {}), "如需关闭此提醒，可点下方按钮。"]);
   const card = document.createElement("article");
   card.className = "ops-card";
   card.append(makeButton("关闭黄金窗口提醒", "outlined", () => {
-    localStorage.setItem("xops.hideGolden", "1");
-    setHint("已关闭黄金窗口提醒。");
+    runSafe(async () => {
+      await setGoldenWindowHidden(true);
+      setHint("已关闭黄金窗口提醒。");
+    });
   }));
   els.opsInsight?.append(card);
   switchTab("ops");
@@ -4467,7 +4520,7 @@ async function compressImageSrc(src, spec) {
 
 async function exportFullBackup() {
   const payload = previewMode ? {} : await send("EXPORT_BACKUP");
-  payload.version = globalThis.chrome?.runtime?.getManifest?.().version || "0.20.0";
+  payload.version = globalThis.chrome?.runtime?.getManifest?.().version || "0.20.1";
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -4519,7 +4572,7 @@ const COMMANDS = [
   ["结构体检", showStructureCheck],
   ["切口对照", showAngleGap],
   ["钩子库", () => runSafe(showHookLibrary)],
-  ["黄金窗口", showGoldenWindow],
+  ["黄金窗口", () => runSafe(showGoldenWindow)],
   ["连发间隔", () => runSafe(showPostingInterval)],
   ["本地检查", runLocalCheck],
   ["观察基线", () => runSafe(showBaseline)],
@@ -4623,12 +4676,32 @@ function checklistScopeKey() {
 function checklistScopeState(stored = {}) {
   const key = checklistScopeKey();
   if (stored[key] && typeof stored[key] === "object") return stored[key];
-  if (stored.read || stored.draft || stored.search) return stored;
+  if (stored.read || stored.draft || stored.search || stored.mentions) {
+    return {
+      read: Boolean(stored.read),
+      draft: Boolean(stored.draft),
+      search: Boolean(stored.search),
+      mentions: Boolean(stored.mentions),
+    };
+  }
   return {};
 }
 
 function writeChecklistScope(stored = {}, scoped = {}) {
-  return { ...stored, [checklistScopeKey()]: scoped };
+  const next = { ...stored, [checklistScopeKey()]: scoped };
+  delete next.read;
+  delete next.draft;
+  delete next.search;
+  delete next.save;
+  delete next.mentions;
+  const keys = Object.keys(next);
+  if (keys.length > 40) {
+    keys
+      .filter((key) => key !== checklistScopeKey() && key !== "global")
+      .slice(0, keys.length - 40)
+      .forEach((key) => delete next[key]);
+  }
+  return next;
 }
 
 async function resetChecklist() {
@@ -4656,27 +4729,44 @@ function fillVoicePresetSelect(presets = []) {
 }
 
 async function saveCurrentVoicePreset() {
-  const name = prompt("给这个口吻起个名字", "我的口吻");
-  if (!name) return;
+  const name = els.voicePresetName?.value.trim() || "";
+  if (!name) return setHint("请先填写口吻名称。", true);
   const settings = previewMode ? { voicePresets: [] } : await send("GET_SETTINGS");
   const presets = Array.isArray(settings.voicePresets) ? settings.voicePresets : [];
+  if (presets.length >= 12) return setHint("自建口吻已到 12 条上限，请先删除旧项。", true);
   const next = [
     {
       id: `custom-${Date.now()}`,
-      name: name.trim(),
+      name,
       instruction: els.instruction.value.trim(),
       tone: els.tone.value,
     },
     ...presets,
-  ].slice(0, 12);
+  ];
   if (!previewMode) await send("SAVE_SETTINGS", { voicePresets: next });
   fillVoicePresetSelect(next);
+  if (els.voicePreset) els.voicePreset.value = next[0].id;
   setHint("已保存当前口吻预设。");
+}
+
+async function renameCurrentVoicePreset() {
+  const id = els.voicePreset?.value || "";
+  const name = els.voicePresetName?.value.trim() || "";
+  if (!id || id === "tech-zh") return setHint("请先选择一个自建口吻预设。", true);
+  if (!name) return setHint("请先填写新的口吻名称。", true);
+  const settings = previewMode ? { voicePresets: [] } : await send("GET_SETTINGS");
+  const next = (settings.voicePresets || []).map((item) => (item.id === id ? { ...item, name } : item));
+  if (!previewMode) await send("SAVE_SETTINGS", { voicePresets: next });
+  fillVoicePresetSelect(next);
+  if (els.voicePreset) els.voicePreset.value = id;
+  setHint("已重命名当前口吻预设。");
 }
 
 async function deleteCurrentVoicePreset() {
   const id = els.voicePreset?.value || "";
   if (!id || id === "tech-zh") return setHint("请先选择一个自建口吻预设。", true);
+  const ok = await confirmAction("删除这个口吻预设？", "删除后不能恢复。");
+  if (!ok) return setHint("已取消删除口吻。");
   const settings = previewMode ? { voicePresets: [] } : await send("GET_SETTINGS");
   const next = (settings.voicePresets || []).filter((item) => item.id !== id);
   if (!previewMode) await send("SAVE_SETTINGS", { voicePresets: next });
