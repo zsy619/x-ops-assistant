@@ -156,6 +156,8 @@ const sidepanelHtml = readFileSync(new URL("../src/sidepanel/sidepanel.html", im
 assert(!sidepanelHtml.includes("/ 280"), "side panel html does not show a 280 cap");
 assert(sidepanelHtml.includes('id="simpleToggle"'), "side panel can switch between simple and full controls");
 assert(sidepanelHtml.includes('id="quickSteps"'), "side panel shows a four-step main path");
+assert(sidepanelHtml.includes('class="header-actions"'), "side panel groups header actions so the title stays aligned");
+assert(sidepanelHtml.includes('data-step="1"'), "the four-step path can mark the current step");
 assert(sidepanelHtml.includes("检索 1000 个运营功能点"), "side panel searches the 1000-point catalog");
 assert(sidepanelHtml.includes("当前材料"), "side panel labels the workbench as current material");
 assert(sidepanelHtml.includes('id="saveSourceBtn"') && sidepanel.includes("saveCurrentMaterial"), "current material can be saved into the local library");
@@ -235,10 +237,15 @@ assert(sidepanelHtml.includes('id="foldPreviewBtn"'), "side panel can preview fo
 assert(sidepanelHtml.includes('id="splitLinkBtn"'), "side panel can split links into a first reply draft");
 assert(sidepanelHtml.includes('id="commandOverlay"'), "side panel has a command palette");
 assert(sidepanelHtml.includes('id="composerResize"'), "draft panel can be resized by dragging");
+assert(sidepanelHtml.includes('class="composer-scroll"'), "draft content scrolls above the pinned publish actions");
 assert(sidepanelHtml.indexOf('id="composerResize"') < sidepanelHtml.indexOf('id="composer"'), "the drag handle sits on the divider above the draft panel");
 assert(sidepanel.includes("xops.composerHeight"), "draft panel height is remembered");
 assert(sidepanel.includes("resizingComposer"), "draft fitting does not fight an active drag");
 assert(sidepanelCss.includes("ns-resize"), "draft panel resize handle uses a vertical drag cursor");
+assert(sidepanelCss.includes("flex: 0 0 24px"), "draft panel drag handle keeps a 24dp hit target on the divider");
+assert(sidepanelCss.includes("position: relative"), "draft panel drag handle stays on the divider instead of floating away");
+assert(sidepanel.includes("setQuickStep"), "side panel marks the current step on the main path");
+assert(sidepanel.includes("COMPOSER_KEEP_ABOVE = 280"), "draft panel leaves enough room for the workspace");
 assert(sidepanelCss.includes("--inset"), "side panel titles and cards share one content inset");
 assert(!sidepanelCss.includes("margin: 8px 16px 0"), "current material card no longer sits on a second indent");
 assert(sidepanel.includes("fitDraftHeight"), "draft panel grows to fit the generated text");

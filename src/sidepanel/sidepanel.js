@@ -439,7 +439,7 @@ const PREFS_KEY = "xops.preview.prefs";
 const COMPOSER_HEIGHT_KEY = "xops.composerHeight";
 const IMAGE_COUNT_KEY = "xops.imageCount";
 const COMPOSER_MIN_HEIGHT = 168;
-const COMPOSER_KEEP_ABOVE = 160;
+const COMPOSER_KEEP_ABOVE = 280;
 
 if (previewMode) {
   setStatus("预览模式");
@@ -604,6 +604,7 @@ function bindWorkspace() {
     if (isContentLocked()) return;
     if (previewMode) {
       applyContext(PREVIEW_CONTEXT);
+      setQuickStep(2);
       setHint("已刷新当前帖。");
       return;
     }
@@ -872,6 +873,16 @@ function applySimpleMode(enabled) {
   if (els.simpleToggle) els.simpleToggle.textContent = enabled ? "全部功能" : "简洁模式";
 }
 
+function setQuickStep(step) {
+  const current = Math.min(4, Math.max(1, Number(step) || 1));
+  document.querySelectorAll("#quickSteps [data-step]").forEach((button) => {
+    const value = Number(button.dataset.step);
+    button.classList.toggle("is-done", value < current);
+    if (value === current) button.setAttribute("aria-current", "step");
+    else button.removeAttribute("aria-current");
+  });
+}
+
 function bindChrome() {
   els.themeSwitch?.addEventListener("click", (event) => {
     const button = event.target.closest("button[data-theme-choice]");
@@ -881,8 +892,12 @@ function bindChrome() {
   els.simpleToggle?.addEventListener("click", () => runSafe(() => saveSimpleMode(document.body.dataset.simple !== "1")));
   els.stepRefresh?.addEventListener("click", () => runSafe(() => refreshContext({ interactive: true })));
   els.stepRewrite?.addEventListener("click", () => runSafe(() => generate("recreate")));
-  els.stepDraft?.addEventListener("click", () => document.getElementById("output")?.focus());
+  els.stepDraft?.addEventListener("click", () => {
+    setQuickStep(3);
+    document.getElementById("output")?.focus();
+  });
   els.stepFill?.addEventListener("click", () => runSafe(() => fillComposer("post")));
+  setQuickStep(1);
   markAdvancedControls();
   applyButtonHints();
   loadSimpleMode();
@@ -964,9 +979,15 @@ function fitDraftHeight() {
   textarea.style.height = "auto";
   const minText = textarea.value.trim() ? 72 : 48;
   textarea.style.height = `${Math.max(minText, textarea.scrollHeight)}px`;
-  const natural = Math.ceil(els.composer.scrollHeight);
-  const emptyCap = textarea.value.trim() ? composerMaxHeight() : Math.min(composerMaxHeight(), 320);
-  const next = Math.min(emptyCap, Math.max(natural, userComposerHeight || 0));
+  const scroll = els.composer.querySelector(".composer-scroll");
+  const natural = Math.ceil(
+    scroll
+      ? els.composer.scrollHeight - scroll.clientHeight + scroll.scrollHeight
+      : els.composer.scrollHeight
+  );
+  const emptyCap = textarea.value.trim() ? composerMaxHeight() : Math.min(composerMaxHeight(), 340);
+  const preferred = textarea.value.trim() ? userComposerHeight || 0 : Math.min(userComposerHeight || 0, emptyCap);
+  const next = Math.min(emptyCap, Math.max(natural, preferred));
   if (natural > COMPOSER_MIN_HEIGHT || userComposerHeight) applyComposerHeight(next);
 }
 
@@ -994,6 +1015,12 @@ function bindComposerResize() {
     runSafe(() => saveComposerHeight(els.composer.getBoundingClientRect().height));
   };
 
+  const moveResize = (event) => {
+    if (!dragging) return;
+    event.preventDefault();
+    applyComposerHeight(startHeight + (startY - event.clientY));
+  };
+
   els.composerResize.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
     event.preventDefault();
@@ -1008,13 +1035,12 @@ function bindComposerResize() {
     }
     document.body.classList.add("is-resizing-composer");
   });
-  window.addEventListener("pointermove", (event) => {
-    if (!dragging) return;
-    event.preventDefault();
-    applyComposerHeight(startHeight + (startY - event.clientY));
-  });
+  els.composerResize.addEventListener("pointermove", moveResize);
+  window.addEventListener("pointermove", moveResize);
   window.addEventListener("pointerup", finishResize);
   window.addEventListener("pointercancel", finishResize);
+  els.composerResize.addEventListener("pointerup", finishResize);
+  els.composerResize.addEventListener("pointercancel", finishResize);
   els.composerResize.addEventListener("keydown", (event) => {
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown" && event.key !== "Home" && event.key !== "End") return;
     event.preventDefault();
@@ -1336,6 +1362,7 @@ async function refreshContext(options = {}) {
     if (result.pageKind === "status" || result.pageKind === "article" || result.sourceKind === "x") postTabId = tab.id;
     applyContext(result);
     els.contextBody.classList.add("expanded");
+    setQuickStep(2);
     setHint(
       result.tweetText
         ? result.sourceKind && result.sourceKind !== "x"
@@ -2228,6 +2255,7 @@ async function fillComposer(mode, options = {}) {
       });
     }
     if (!response?.ok) throw new Error(response?.error || "填入失败");
+    if (response.result?.filled) setQuickStep(4);
     const step = response.result?.step ? `步骤：${response.result.step}。` : "";
     const altNote = images.length ? (response.result?.altWrote ? "替代文本已写入。" : "替代文本没有写上，请在发帖框里手动补。") : "";
     const threadNote = plan.label ? `线程 ${plan.label}。${plan.done ? "" : "确认发出后可点「填下一条」。"}` : "";
@@ -3083,13 +3111,18 @@ function updateCharCount() {
   const weighted = xWeightedLength(text);
   if (els.charCount) {
     els.charCount.hidden = false;
+    const overLimit = Boolean(text) && !isThread && weighted > postLimit;
     els.charCount.textContent = text
-      ? `${isThread ? `线程 ${parts.length} 条 · ` : ""}加权 ${weighted} / ${postLimit}`
+      ? `${isThread ? `线程 ${parts.length} 条 · ` : ""}加权 ${weighted} / ${postLimit}${overLimit ? " · 超限" : ""}`
       : "";
-    els.charCount.classList.toggle("warn", Boolean(text) && !isThread && weighted > postLimit);
+    els.charCount.classList.toggle("warn", overLimit);
   }
   renderFoldPreview(text);
   document.body.dataset.draft = text ? "filled" : "empty";
+  if (text) {
+    const current = Number(document.querySelector("#quickSteps [aria-current='step']")?.dataset.step || 1);
+    if (current < 3) setQuickStep(3);
+  }
   fitDraftHeight();
   const empty = !text;
   [els.copyBtn, els.fillReplyBtn, els.fillPostBtn, els.saveBtn, els.sendReplyBtn, els.sendPostBtn].forEach((button) => {
@@ -3115,7 +3148,7 @@ function setHint(text, isError = false) {
     clearTimeout(setHint.timer);
     setHint.timer = setTimeout(() => {
       els.snackbar.hidden = true;
-    }, 3200);
+    }, 4000);
   }
 }
 
