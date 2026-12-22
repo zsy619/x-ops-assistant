@@ -142,6 +142,11 @@ assert(content.includes("readArticleFallbackText"), "article pages fall back to 
 assert(content.includes("CONTENT_MESSAGE_TYPES"), "content script ignores background-only messages");
 assert(content.includes("attachComposerImages"), "post fill can insert draft images into the composer");
 assert(content.includes("visiblePosts"), "content script reads visible timeline posts");
+assert(content.includes("composerHasFullText"), "fill verifies the composer contains the full draft");
+assert(content.includes("pastePlainText"), "fill can paste the full draft into the composer");
+assert(content.includes("insertMultilineText"), "fill can insert a draft line by line");
+assert(content.includes("write-text"), "partial composer writes are reported as fill failures");
+assert(!content.includes("box.textContent = target"), "fill no longer dumps draft text into textContent");
 
 const sidepanel = readFileSync(new URL("../src/sidepanel/sidepanel.js", import.meta.url), "utf8");
 assert(!sidepanel.includes("innerHTML"), "side panel does not assign innerHTML");
@@ -230,8 +235,12 @@ assert(sidepanelHtml.includes('id="foldPreviewBtn"'), "side panel can preview fo
 assert(sidepanelHtml.includes('id="splitLinkBtn"'), "side panel can split links into a first reply draft");
 assert(sidepanelHtml.includes('id="commandOverlay"'), "side panel has a command palette");
 assert(sidepanelHtml.includes('id="composerResize"'), "draft panel can be resized by dragging");
+assert(sidepanelHtml.indexOf('id="composerResize"') < sidepanelHtml.indexOf('id="composer"'), "the drag handle sits on the divider above the draft panel");
 assert(sidepanel.includes("xops.composerHeight"), "draft panel height is remembered");
+assert(sidepanel.includes("resizingComposer"), "draft fitting does not fight an active drag");
 assert(sidepanelCss.includes("ns-resize"), "draft panel resize handle uses a vertical drag cursor");
+assert(sidepanelCss.includes("--inset"), "side panel titles and cards share one content inset");
+assert(!sidepanelCss.includes("margin: 8px 16px 0"), "current material card no longer sits on a second indent");
 assert(sidepanel.includes("fitDraftHeight"), "draft panel grows to fit the generated text");
 assert(sidepanelCss.includes(".composer > *"), "composer children keep their height instead of collapsing");
 assert(sidepanelCss.includes("flex-shrink: 0"), "opening fold preview does not squash the draft field");
@@ -366,6 +375,40 @@ assert(temperatureForAction("check", 0.7) === 0.3, "publish checks use a lower t
 assert(temperatureForAction("recreate", 0) === 0, "temperature 0 stays 0");
 assert(threadFillPlan("1/ 先看功能\n\n2/ 再看来源").text === "先看功能", "thread fill starts with the first part");
 assert(threadFillPlan("1/ 先看功能\n\n2/ 再看来源", 1).label === "2/2", "thread fill can advance to the next part");
+const longPostDraft = [
+  "这次 Google 官方 Skill 仓库更新，最值得带走的不是 prompt，而是“如何证明做对了”。",
+  "",
+  "输入输出：",
+  "• design-md: 把调研证据转成极简图表、硬件剖面和科普插画",
+  "• google-gemini/gemini-skills（7,539⭐）",
+  "• google-gemini/gemini-cli：交互技能，覆盖 Gemini 4 Live",
+].join("\n");
+assert(threadFillPlan(longPostDraft).text === longPostDraft, "multi-paragraph posts fill the full draft");
+assert(threadFillPlan(longPostDraft).label === "", "paragraph breaks are not treated as a thread");
+assert(threadFillPlan(longPostDraft).done, "a single long post is filled in one step");
+assert(threadFillPlan("第一行钩子。\n第二行补充。\n第三行收尾。").text.includes("第三行收尾。"), "single-newline drafts keep later lines");
+assert(threadFillPlan("1/ 只有一条\n\n后面还有一段").text.includes("后面还有一段"), "a single numbered paragraph is still one post");
+const threadSource = readFileSync(new URL("../src/sidepanel/thread.js", import.meta.url), "utf8");
+assert(!threadSource.includes("splitThread"), "fill planning does not reuse paragraph-based thread splitting");
+const composerHelpers = (() => {
+  const start = content.indexOf("function normalizeComposerText");
+  const end = content.indexOf("function selectEditorContents");
+  assert(start >= 0 && end > start, "composer text helpers stay together for fill verification");
+  return new Function(`${content.slice(start, end)}; return { composerHasFullText };`)();
+})();
+assert(composerHelpers.composerHasFullText(longPostDraft, longPostDraft), "full draft matches itself");
+assert(
+  !composerHelpers.composerHasFullText("这次 Google 官方 Skill 仓库更新，最值得带走的不是 prompt，而是“如何证明做对了”。", longPostDraft),
+  "first-line-only composer text is not treated as a full fill"
+);
+assert(
+  composerHelpers.composerHasFullText(longPostDraft.replace(/\n\n/g, "\n\n\n"), longPostDraft),
+  "extra composer blank lines still count as a full fill"
+);
+assert(
+  !composerHelpers.composerHasFullText(longPostDraft.replace(/\n/g, " "), longPostDraft),
+  "collapsed newlines are not treated as a preserved draft fill"
+);
 assert(backupSummary({ library: [1], bookmarks: [], drafts: [1, 2] }).includes("素材 1 条"), "backup summary counts local records");
 assert(readFileSync(new URL("../test/fixtures/wechat.html", import.meta.url), "utf8").includes('id="js_content"'), "WeChat fixture keeps the article body marker");
 assert(readFileSync(new URL("../test/fixtures/github-readme.html", import.meta.url), "utf8").includes("markdown-body"), "GitHub fixture keeps the README marker");

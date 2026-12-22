@@ -18,7 +18,7 @@ for (const file of ["manifest.json", "README.md", "CHANGELOG.md"]) {
 for (const file of ["check.mjs", "build-catalog.mjs", "pack.mjs"]) {
   cpSync(join(root, "scripts", file), join(dest, "scripts", file));
 }
-for (const file of ["ops-features.md", "permissions.md", "qa-smoke.md", "catalog-audit.md"]) {
+for (const file of ["ops-features.md", "permissions.md", "qa-smoke.md", "catalog-audit.md", "material-3-optimization.md"]) {
   cpSync(join(root, "docs", file), join(dest, "docs", file));
 }
 cpSync(join(root, "test/fixtures"), join(dest, "test/fixtures"), { recursive: true });

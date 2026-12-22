@@ -416,6 +416,7 @@ let lastSearchResults = [];
 let firstReplyDraft = "";
 let lastPostAt = "";
 let userComposerHeight = 0;
+let resizingComposer = false;
 let draftImageState = null;
 let imagePreviewIndex = 0;
 let generationAbort = null;
@@ -956,7 +957,7 @@ async function saveComposerHeight(height) {
 }
 
 function fitDraftHeight() {
-  if (!els.output || !els.composer) return;
+  if (!els.output || !els.composer || resizingComposer) return;
   const textarea = els.output;
   els.composer.classList.remove("is-sized");
   els.composer.style.removeProperty("--composer-height");
@@ -964,7 +965,8 @@ function fitDraftHeight() {
   const minText = textarea.value.trim() ? 72 : 48;
   textarea.style.height = `${Math.max(minText, textarea.scrollHeight)}px`;
   const natural = Math.ceil(els.composer.scrollHeight);
-  const next = Math.min(composerMaxHeight(), Math.max(natural, userComposerHeight || 0));
+  const emptyCap = textarea.value.trim() ? composerMaxHeight() : Math.min(composerMaxHeight(), 320);
+  const next = Math.min(emptyCap, Math.max(natural, userComposerHeight || 0));
   if (natural > COMPOSER_MIN_HEIGHT || userComposerHeight) applyComposerHeight(next);
 }
 
@@ -984,6 +986,7 @@ function bindComposerResize() {
   const finishResize = (event) => {
     if (!dragging) return;
     dragging = false;
+    resizingComposer = false;
     if (event && els.composerResize.hasPointerCapture?.(event.pointerId)) {
       els.composerResize.releasePointerCapture(event.pointerId);
     }
@@ -995,6 +998,7 @@ function bindComposerResize() {
     if (event.button !== 0) return;
     event.preventDefault();
     dragging = true;
+    resizingComposer = true;
     startY = event.clientY;
     startHeight = els.composer.getBoundingClientRect().height;
     try {
@@ -1006,6 +1010,7 @@ function bindComposerResize() {
   });
   window.addEventListener("pointermove", (event) => {
     if (!dragging) return;
+    event.preventDefault();
     applyComposerHeight(startHeight + (startY - event.clientY));
   });
   window.addEventListener("pointerup", finishResize);

@@ -657,6 +657,76 @@ function editorText(box) {
     .trim();
 }
 
+function normalizeComposerText(value) {
+  return String(value || "")
+    .replace(/\u00a0/g, " ")
+    .replace(/\r\n/g, "\n")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function composerHasFullText(actual, expected) {
+  const source = normalizeComposerText(actual);
+  const target = normalizeComposerText(expected);
+  if (!target) return true;
+  if (!source) return false;
+  if (source === target) return true;
+  const lines = target.split("\n").map((line) => line.trim()).filter(Boolean);
+  if (!lines.length) return true;
+  let cursor = 0;
+  for (const line of lines) {
+    const index = source.indexOf(line, cursor);
+    if (index < 0) return false;
+    cursor = index + line.length;
+  }
+  if (lines.length >= 2) {
+    const actualLines = source.split("\n").map((line) => line.trim()).filter(Boolean);
+    if (actualLines.length < 2) return false;
+  }
+  return source.includes(lines[lines.length - 1]);
+}
+
+function selectEditorContents(box) {
+  box.focus();
+  const selection = window.getSelection();
+  if (!selection) return;
+  const range = document.createRange();
+  range.selectNodeContents(box);
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
+function pastePlainText(box, text) {
+  selectEditorContents(box);
+  const transfer = new DataTransfer();
+  transfer.setData("text/plain", text);
+  let event;
+  try {
+    event = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: transfer });
+  } catch {
+    event = new Event("paste", { bubbles: true, cancelable: true });
+  }
+  if (!event.clipboardData) {
+    Object.defineProperty(event, "clipboardData", { value: transfer });
+  }
+  box.dispatchEvent(event);
+}
+
+function insertMultilineText(box, text) {
+  selectEditorContents(box);
+  document.execCommand("selectAll", false);
+  document.execCommand("delete", false);
+  const lines = String(text || "").replace(/\r\n/g, "\n").split("\n");
+  lines.forEach((line, index) => {
+    if (index > 0) {
+      const broke = document.execCommand("insertLineBreak", false) || document.execCommand("insertParagraph", false);
+      if (!broke) document.execCommand("insertText", false, "\n");
+    }
+    if (line) document.execCommand("insertText", false, line);
+  });
+}
+
 function fillBox(box, text) {
   const target = String(text || "");
   box.focus();
@@ -664,17 +734,20 @@ function fillBox(box, text) {
     box.value = target;
     box.dispatchEvent(new Event("input", { bubbles: true }));
     box.dispatchEvent(new Event("change", { bubbles: true }));
-    return;
+    return composerHasFullText(box.value, target);
   }
+  pastePlainText(box, target);
+  if (composerHasFullText(editorText(box), target)) return true;
+  selectEditorContents(box);
   document.execCommand("selectAll", false);
   document.execCommand("delete", false);
   document.execCommand("insertText", false, target);
-  if (editorText(box) === target.trim()) return;
-  document.execCommand("selectAll", false);
-  document.execCommand("insertText", false, target);
-  if (editorText(box) === target.trim()) return;
-  box.textContent = target;
-  box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  if (composerHasFullText(editorText(box), target)) return true;
+  insertMultilineText(box, target);
+  if (composerHasFullText(editorText(box), target)) return true;
+  box.innerText = target;
+  box.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: target }));
+  return composerHasFullText(editorText(box), target);
 }
 
 async function fillComposer(text, mode = "post", images = [], alt = "") {
@@ -689,7 +762,22 @@ async function fillComposer(text, mode = "post", images = [], alt = "") {
           : "没有打开发帖弹窗，草稿没有写入评论框。请再试一次，或先点左侧「发帖」。",
     };
   }
-  fillBox(box, text);
+  let wrote = fillBox(box, text);
+  if (!wrote) {
+    await sleep(120);
+    wrote = fillBox(box, text);
+  }
+  if (!wrote || !composerHasFullText(editorText(box), text)) {
+    return {
+      filled: false,
+      mode,
+      step: "write-text",
+      reason: "发帖框没有写入完整草稿。请再试一次，或把草稿复制后手动粘贴。",
+      attached: 0,
+      altWrote: false,
+      mediaReason: "",
+    };
+  }
   const media = mode === "reply" ? { attached: 0 } : await attachComposerImages(box, await resolvePublishImages(images));
   const altResult = mode === "reply" ? { wrote: false } : await writeComposerAlt(box, alt);
   return {
@@ -1197,7 +1285,10 @@ async function handleMessage(message) {
         const box = await openQuoteComposer();
         if (!box) return { opened: false, reason: "没有打开引用撰写框。" };
         const text = String(message.payload?.text || "");
-        if (text) fillBox(box, text);
+        const wrote = text ? fillBox(box, text) && composerHasFullText(editorText(box), text) : true;
+        if (text && !wrote) {
+          return { opened: true, filled: false, attached: 0, mediaReason: "", reason: "引用框没有写入完整草稿。请再试一次，或手动粘贴。" };
+        }
         const media = await attachComposerImages(box, await resolvePublishImages(message.payload?.images || []));
         return { opened: true, filled: Boolean(text), attached: media.attached || 0, mediaReason: media.reason || "" };
       });

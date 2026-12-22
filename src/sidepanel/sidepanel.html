@@ -51,10 +51,10 @@
     </nav>
 
     <ol id="quickSteps" class="quick-steps">
-      <li><button id="stepRefresh" type="button">1 刷新</button></li>
-      <li><button id="stepRewrite" type="button">2 改写成 X</button></li>
-      <li><button id="stepDraft" type="button">3 看草稿</button></li>
-      <li><button id="stepFill" type="button">4 填入</button></li>
+      <li><button id="stepRefresh" class="tonal" type="button">1 刷新</button></li>
+      <li><button id="stepRewrite" class="tonal" type="button">2 改写</button></li>
+      <li><button id="stepDraft" class="tonal" type="button">3 草稿</button></li>
+      <li><button id="stepFill" class="tonal" type="button">4 填入</button></li>
     </ol>
 
     <div id="setupBanner" class="banner" hidden>
@@ -130,7 +130,7 @@
 
       <section class="pane active" id="pane-post" data-pane="post" role="tabpanel">
         <div class="section-head">
-          <div>
+          <div class="section-copy">
             <h2>创作工具</h2>
             <p class="meta">先生成草稿，确认后再填入或发送</p>
           </div>
@@ -216,7 +216,7 @@
 
       <section class="pane" id="pane-similar" data-pane="similar" role="tabpanel">
         <div class="section-head">
-          <div>
+          <div class="section-copy">
             <h2>同类帖</h2>
             <p class="meta">可多选标签后组合查询</p>
           </div>
@@ -418,7 +418,7 @@
 
       <section class="pane" id="pane-ops" data-pane="ops" role="tabpanel">
         <div class="section-head">
-          <div>
+          <div class="section-copy">
             <h2>运营台</h2>
             <p class="meta">本地检查、草稿历史和今日清单</p>
           </div>
@@ -522,18 +522,19 @@
       </section>
     </div>
 
+    <button
+      id="composerResize"
+      class="composer-resize"
+      type="button"
+      role="separator"
+      aria-orientation="horizontal"
+      aria-controls="composer"
+      aria-label="上下拖拽调整草稿面板高度"
+      aria-valuemin="168"
+      aria-valuemax="640"
+      aria-valuenow="220"
+    ></button>
     <section class="composer" id="composer" aria-labelledby="draftHeading">
-      <button
-        id="composerResize"
-        class="composer-resize"
-        type="button"
-        role="separator"
-        aria-orientation="horizontal"
-        aria-label="上下拖拽调整草稿面板高度"
-        aria-valuemin="168"
-        aria-valuemax="640"
-        aria-valuenow="220"
-      ></button>
       <div class="composer-head">
         <h2 id="draftHeading">草稿</h2>
         <span id="modelMeta" class="meta"></span>
@@ -545,7 +546,7 @@
       </label>
       <div class="draft-media-head">
         <p id="draftImageCount" class="meta">二创配图</p>
-        <label class="inline">
+        <label class="inline draft-count">
           <span>张数</span>
           <select id="imageCount">
             <option value="0">无</option>

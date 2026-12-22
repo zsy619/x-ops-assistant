@@ -129,11 +129,12 @@
   --search-h: 40px;
   --icon-btn: 40px;
 
-  --text-title: 22px;
+  --text-title: 16px;
   --text-headline: 16px;
   --text-body: 14px;
   --text-label: 12px;
   --text-sub: 12px;
+  --inset: 16px;
 
   --dur: 200ms;
   --ease: cubic-bezier(0.2, 0, 0, 1);

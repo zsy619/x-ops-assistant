@@ -31,7 +31,7 @@ body::-webkit-scrollbar-thumb {
   align-items: center;
   gap: 16px;
   min-height: 64px;
-  padding: 12px 24px;
+  padding: 8px 24px;
   background: var(--md-sys-color-surface);
 }
 
@@ -52,10 +52,17 @@ body::-webkit-scrollbar-thumb {
   padding: 24px 20px 40px;
 }
 
+.options-title {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
 .eyebrow {
   margin: 0;
   font-size: 12px;
   font-weight: 500;
+  line-height: 16px;
   letter-spacing: 0.04em;
   color: var(--md-sys-color-primary);
 }
@@ -64,13 +71,14 @@ h1 {
   margin: 0;
   font-size: 22px;
   font-weight: 400;
-  line-height: 1.25;
+  line-height: 28px;
 }
 
 h2 {
   margin: 0;
   font-size: 16px;
   font-weight: 500;
+  line-height: 24px;
 }
 
 .settings-section {
