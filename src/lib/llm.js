@@ -4,21 +4,21 @@ export async function chatCompletion(settings, messages, options = {}) {
   const endpoint = joinUrl(normalizeBaseUrl(settings.baseUrl), "/chat/completions");
   const timeout = AbortSignal.timeout(120000);
   const signal = mergeSignals(options.signal, timeout);
+  const payload = {
+    model: settings.model,
+    temperature: finiteTemperature(options.temperature ?? settings.temperature),
+    messages,
+    stream: true,
+  };
   let response;
   try {
-    response = await fetch(endpoint, {
-      method: "POST",
-      headers: requestHeaders(settings),
-      body: JSON.stringify({
-        model: settings.model,
-        temperature: finiteTemperature(options.temperature ?? settings.temperature),
-        messages,
-        stream: true,
-        stream_options: { include_usage: true },
-      }),
-      signal,
-    });
+    response = await postChat(endpoint, settings, { ...payload, stream_options: { include_usage: true } }, signal);
+    if (!response.ok && (response.status === 400 || response.status === 422)) {
+      await response.text();
+      response = await postChat(endpoint, settings, payload, signal);
+    }
   } catch (error) {
+    if (error?.message?.startsWith("大模型接口返回")) throw error;
     if (options.signal?.aborted) throw new Error("已停止生成。");
     if (error?.name === "TimeoutError" || error?.name === "AbortError") {
       throw new Error("大模型接口超过 2 分钟没有返回。请检查网络、模型名，或稍后再试。");
@@ -304,6 +304,15 @@ function joinUrl(baseUrl, path) {
 function finiteTemperature(value) {
   const number = Number(value);
   return Number.isFinite(number) ? number : 0.7;
+}
+
+async function postChat(endpoint, settings, body, signal) {
+  return fetch(endpoint, {
+    method: "POST",
+    headers: requestHeaders(settings),
+    body: JSON.stringify(body),
+    signal,
+  });
 }
 
 function mergeSignals(userSignal, timeout) {

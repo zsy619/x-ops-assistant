@@ -1,7 +1,7 @@
 import { PROVIDER_PRESETS } from "../lib/defaults.js";
 import { chatCompletion, generateImage } from "../lib/llm.js";
 import { hasPageContent as contextHasPageContent, normalizePageContext as normalizeSharedContext, pageBodyText as sharedPageBodyText, samePageContext as sharedSamePageContext } from "../lib/context.js";
-import { temperatureForAction, usageLabel } from "../lib/generation.js";
+import { readSavedTemperature, temperatureForAction, usageLabel } from "../lib/generation.js";
 import { backupSummary } from "./backup.js";
 import { threadFillPlan } from "./thread.js";
 import {
@@ -433,6 +433,8 @@ let draftImageState = null;
 let imagePreviewIndex = 0;
 let generationAbort = null;
 let threadFillIndex = 0;
+let threadFillStarted = false;
+let lastAttachMode = "post";
 let lastImagePlan = null;
 let lastImagePrompts = [];
 let storedApiKey = "";
@@ -768,6 +770,7 @@ function bindWorkspace() {
   els.commandInput?.addEventListener("input", renderCommandList);
   els.commandInput?.addEventListener("keydown", onCommandPaletteKey);
   els.toggleApiKeyBtn?.addEventListener("click", toggleApiKeyVisibility);
+  bindMaskedApiKeyInput(els.settingsApiKey);
   els.clearLocalDataBtn?.addEventListener("click", () => runSafe(clearLocalData));
   els.copyImagePromptBtn?.addEventListener("click", () => runSafe(copyDraftImagePrompt));
   els.copyAnalysisBtn?.addEventListener("click", () => runSafe(copyAnalysisText));
@@ -1105,7 +1108,7 @@ function applyTheme(mode) {
 }
 
 function showVersion() {
-  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.19.0";
+  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.20.0";
   if (els.appVersion) els.appVersion.textContent = `v${version}`;
 }
 
@@ -1250,7 +1253,7 @@ function readSettingsForm() {
     baseUrl: els.settingsBaseUrl.value.trim(),
     apiKey: readApiKeyField(),
     model: els.settingsModel.value.trim(),
-    temperature: Number(els.settingsTemperature.value) || 0.7,
+    temperature: readSavedTemperature(els.settingsTemperature.value),
     imageModel: els.settingsImageModel?.value.trim() || "",
     postLimit: Number(els.settingsPostLimit?.value) === 25000 ? 25000 : 280,
   };
@@ -1405,11 +1408,12 @@ async function refreshContext(options = {}) {
     const result = normalizePageContext(response.result || {});
     if ((result.pageKind === "status" || result.pageKind === "article" || (result.sourceKind && result.sourceKind !== "x")) && !result.tweetText) {
       sourceTabId = tab.id;
-      if (lastSuccessfulContext && pageBodyText(lastSuccessfulContext)) {
+      if (canReuseLastSuccessful(result.url || result.tweetUrl || tab.url)) {
         applyContext({ ...lastSuccessfulContext, readError: `${result.readError || "当前页正文还没读到。"} 仍显示上次成功读取的正文，内容可能已过期。` });
         setHint("刷新没有读到新正文，已保留上次成功内容。", true);
         return;
       }
+      lastSuccessfulContext = null;
       applyContext(result);
       setHint(result.readError || "当前页正文还没读到。请等页面加载完，再点刷新。", true);
       return;
@@ -1432,11 +1436,13 @@ async function refreshContext(options = {}) {
     updateBackToPost();
   } catch (error) {
     if (generation !== refreshGeneration || isContentLocked()) return;
-    if (lastSuccessfulContext && pageBodyText(lastSuccessfulContext)) {
+    const failedTab = await getRefreshTab().catch(() => null);
+    if (canReuseLastSuccessful(failedTab?.url || "")) {
       applyContext({ ...lastSuccessfulContext, readError: `${friendlyPageError(error)} 仍显示上次成功读取的正文，内容可能已过期。` });
       setHint("刷新失败，已保留上次成功读取的正文。", true);
       return;
     }
+    lastSuccessfulContext = null;
     applyContext({
       url: "",
       author: "",
@@ -1478,6 +1484,55 @@ function hasPageContent(context = currentContext) {
 
 function samePageContext(left = {}, right = {}) {
   return sharedSamePageContext(left, right);
+}
+
+function sameSourceUrl(left, right) {
+  const normalize = (value) => {
+    const raw = String(value || "").trim();
+    if (!raw) return "";
+    try {
+      const url = new URL(raw);
+      return `${url.origin}${url.pathname}`.replace(/\/$/, "");
+    } catch {
+      return raw.split("#")[0].split("?")[0].replace(/\/$/, "");
+    }
+  };
+  const a = normalize(left);
+  const b = normalize(right);
+  return Boolean(a && b && a === b);
+}
+
+function canReuseLastSuccessful(currentUrl) {
+  const lastUrl = lastSuccessfulContext?.tweetUrl || lastSuccessfulContext?.url || "";
+  return Boolean(pageBodyText(lastSuccessfulContext) && sameSourceUrl(lastUrl, currentUrl));
+}
+
+async function verifyComposerSubmit(tabId, mode, text) {
+  try {
+    const response = await sendComposerPayload(tabId, { type: "VERIFY_COMPOSER", payload: { mode } });
+    if (!response?.ok) return false;
+    const remaining = String(response.result?.remaining || "").replace(/\s+/g, " ").trim();
+    const expected = String(text || "").replace(/\s+/g, " ").trim();
+    if (!response.result?.open) return true;
+    if (response.result?.empty) return true;
+    return remaining !== expected;
+  } catch {
+    return false;
+  }
+}
+
+function bindMaskedApiKeyInput(input) {
+  if (!input || input.dataset.maskBound === "1") return;
+  input.dataset.maskBound = "1";
+  const unlock = () => {
+    if (input.dataset.masked !== "1") return;
+    input.value = "";
+    input.dataset.masked = "0";
+  };
+  input.addEventListener("keydown", (event) => {
+    if (event.key.length === 1 || event.key === "Backspace" || event.key === "Delete") unlock();
+  });
+  input.addEventListener("paste", unlock);
 }
 
 function normalizePageContext(context = {}) {
@@ -1969,7 +2024,7 @@ async function generate(action) {
             needsRealProof: classifyImageIntent(draftText, activeGenerationContext() || {}).intent === "proof",
           })
         : null;
-      const sourceNote = sourceCheck?.issues.find((item) => item.includes("来源链接") || item.includes("开源地址") || item.includes("清单体"));
+      const sourceNote = sourceCheck?.issues.find((item) => item.includes("来源链接") || item.includes("开源地址") || item.includes("清单体") || item.includes("原文地址"));
       setHint(
         [
           action === "analyze"
@@ -2178,7 +2233,7 @@ function activeGenerationContext() {
 }
 
 function formatPublishDraft(action, text, context = {}) {
-  if (["github", "gitlab", "gitee", "npm", "pypi", "huggingface"].includes(context?.sourceKind) && ["post", "rewrite", "recreate", "thread", "shorten", "translate", "brand"].includes(action)) {
+  if (["github", "gitlab", "gitee", "npm", "pypi", "huggingface", "wechat"].includes(context?.sourceKind) && ["post", "rewrite", "recreate", "thread", "shorten", "translate", "brand"].includes(action)) {
     return ensureSourceTweetDraft(text, { ...context, language: els.language?.value || "zh" });
   }
   return String(text || "");
@@ -2346,37 +2401,60 @@ async function fillComposer(mode, options = {}) {
   if (!(await ensurePageContent())) return;
   const text = els.output.value.trim();
   if (!text) return setHint("还没有可填入的草稿。", true);
-  if (!options.nextThread) threadFillIndex = 0;
-  else threadFillIndex += 1;
+  const previousIndex = threadFillIndex;
+  const previousStarted = threadFillStarted;
+  if (!options.nextThread) {
+    threadFillIndex = 0;
+    threadFillStarted = false;
+  } else threadFillIndex += 1;
   const plan = mode === "post" ? threadFillPlan(text, threadFillIndex) : { text, parts: [], index: 0, done: true, label: "" };
-  if (options.nextThread && plan.parts.length < 2) return setHint("当前草稿不是线程，没有下一条。", true);
+  if (options.nextThread && plan.parts.length < 2) {
+    threadFillIndex = previousIndex;
+    threadFillStarted = previousStarted;
+    return setHint("当前草稿不是线程，没有下一条。", true);
+  }
   if (options.nextThread && threadFillIndex >= plan.parts.length) {
-    threadFillIndex = plan.parts.length - 1;
+    threadFillIndex = previousIndex;
+    threadFillStarted = previousStarted;
     return setHint("线程已经填到最后一条。", true);
   }
   const fillText = plan.text;
   const images = mode === "reply" ? [] : await draftImagesForPublish();
   const targetLabel = mode === "reply" ? "当前帖回复框" : "X 发帖弹窗";
-  if (mode === "post" && plan.parts.length < 2 && xWeightedLength(fillText) > postLimit) {
+  if (mode === "post" && xWeightedLength(fillText) > postLimit && plan.parts.length < 2) {
     const proceed = await confirmAction("草稿超过当前额度", `当前加权 ${xWeightedLength(fillText)} / ${postLimit}。建议先拆成线程。仍要填入当前全文？`);
     if (!proceed) {
+      threadFillIndex = previousIndex;
+      threadFillStarted = previousStarted;
       setHint("已取消填入。可先点「扩成线程」或「拆线程」。", true);
       return;
     }
+  }
+  if (mode === "post" && plan.parts.length >= 2 && xWeightedLength(fillText) > postLimit) {
+    threadFillIndex = previousIndex;
+    threadFillStarted = previousStarted;
+    setHint(`当前这条加权 ${xWeightedLength(fillText)} / ${postLimit}，超过额度。请先改短这一条。`, true);
+    return;
   }
   const ok = await confirmAction(
     mode === "reply" ? "确认写入回复框？" : "确认写入发帖弹窗？",
     previewMode
       ? `预览模式不会真的写入 X，只演示确认步骤。目标：${targetLabel}。`
       : images.length
-        ? `将写入${targetLabel}。\n\n${text}\n\n将同时把 ${images.length} 张配图插入发帖框。`
-        : `将写入${targetLabel}。\n\n${text}`
+        ? `将写入${targetLabel}。\n\n${fillText}\n\n将同时把 ${images.length} 张配图插入发帖框。`
+        : `将写入${targetLabel}。\n\n${fillText}`
   );
   if (!ok) {
+    threadFillIndex = previousIndex;
+    threadFillStarted = previousStarted;
+    updateCharCount();
     setHint("已取消填入。");
     return;
   }
   if (previewMode) {
+    threadFillIndex = previousIndex;
+    threadFillStarted = previousStarted;
+    updateCharCount();
     setHint(mode === "reply" ? "预览模式不会填入 X 回复框。" : "预览模式不会填入 X 发帖弹窗。");
     return;
   }
@@ -2391,6 +2469,9 @@ async function fillComposer(mode, options = {}) {
     if (response?.ok && response.result?.step === "confirm-overwrite") {
       const overwrite = await confirmAction("覆盖输入框里的内容？", response.result.reason || "输入框里已有未发送内容。确认后才会覆盖。");
       if (!overwrite) {
+        threadFillIndex = previousIndex;
+        threadFillStarted = previousStarted;
+        updateCharCount();
         setHint("已取消填入。输入框里的原文还在。");
         return;
       }
@@ -2407,11 +2488,20 @@ async function fillComposer(mode, options = {}) {
       });
     }
     if (!response?.ok) throw new Error(response?.error || "填入失败");
-    if (response.result?.filled) setQuickStep(4);
+    if (response.result?.filled) {
+      setQuickStep(4);
+      threadFillStarted = plan.parts.length >= 2;
+      lastAttachMode = mode === "reply" ? "reply" : "post";
+      updateCharCount();
+    } else {
+      threadFillIndex = previousIndex;
+      threadFillStarted = previousStarted;
+      updateCharCount();
+    }
     const step = response.result?.step ? `步骤：${response.result.step}。` : "";
     const altNote = images.length ? (response.result?.altWrote ? "替代文本已写入。" : "替代文本没有写上，请在发帖框里手动补。") : "";
     const threadNote = plan.label ? `线程 ${plan.label}。${plan.done ? "" : "确认发出后可点「填下一条」。"}` : "";
-    if (els.fillNextThreadBtn) els.fillNextThreadBtn.hidden = !(plan.parts.length >= 2 && !plan.done);
+    if (els.fillNextThreadBtn) els.fillNextThreadBtn.hidden = !(threadFillStarted && plan.parts.length >= 2 && !plan.done);
     syncButtonGroups();
     setHint(
       response.result?.filled
@@ -2427,6 +2517,9 @@ async function fillComposer(mode, options = {}) {
     );
     showFillRecover(Boolean(response.result?.filled && images.length && !response.result?.attached) || !response.result?.filled);
   } catch (error) {
+    threadFillIndex = previousIndex;
+    threadFillStarted = previousStarted;
+    updateCharCount();
     setHint(`${error.message || "当前页无法填入"}。可点「复制」后手动粘贴。`, true);
   }
 }
@@ -2438,8 +2531,8 @@ async function sendDraft(mode) {
   const plan = mode === "post" ? threadFillPlan(text, threadFillIndex) : { text, parts: [], label: "", done: true };
   const sendText = plan.text || text;
   const label = mode === "reply" ? "评论" : "帖子";
-  if (mode === "post" && plan.parts.length < 2 && xWeightedLength(sendText) > postLimit) {
-    setHint(`当前加权 ${xWeightedLength(sendText)} / ${postLimit}，超过额度。请先拆成线程再发送。`, true);
+  if (xWeightedLength(sendText) > postLimit && (mode === "reply" || plan.parts.length < 2)) {
+    setHint(`当前加权 ${xWeightedLength(sendText)} / ${postLimit}，超过额度。请先拆成线程或改短后再发送。`, true);
     return;
   }
   if (previewMode) {
@@ -2475,11 +2568,13 @@ async function sendDraft(mode) {
       const sourceNote = currentContext?.sourceKind && currentContext.sourceKind !== "x" && sourceUrl
         ? `来源页还在：${sourceUrl}`
         : "";
-      if (els.fillNextThreadBtn) els.fillNextThreadBtn.hidden = !(plan.parts.length >= 2 && !plan.done);
+      if (els.fillNextThreadBtn) els.fillNextThreadBtn.hidden = !(threadFillStarted && plan.parts.length >= 2 && !plan.done);
       syncButtonGroups();
-      const verifyNote = response.result?.verified === false ? "输入框里还留着原文，请到 X 页面确认是否发出。" : "请在 X 页面确认是否发出。";
+      const verified = await verifyComposerSubmit(tab.id, mode, sendText);
+      const verifyNote = verified ? "请在 X 页面确认是否发出。" : "输入框里还留着原文，请到 X 页面确认是否发出。";
+      if (!verified) showFillRecover(true);
       const nextNote = plan.parts.length >= 2 && !plan.done ? "确认发出后可点「填下一条」。" : "";
-      setHint([`已提交${label}。${verifyNote}`, threadNote, nextNote, altNote, sourceNote].filter(Boolean).join(" "));
+      setHint([`已提交${label}。${verifyNote}`, threadNote, nextNote, altNote, sourceNote].filter(Boolean).join(" "), !verified);
     } else {
       setHint(response.result?.reason || "已填入，但还没有发出。", true);
     }
@@ -3263,15 +3358,7 @@ async function getSearchTab() {
 }
 
 async function sendComposerPayload(tabId, message) {
-  try {
-    return await sendToTab(tabId, message);
-  } catch (error) {
-    if (!message?.payload?.images?.length) throw error;
-    return sendToTab(tabId, {
-      ...message,
-      payload: { ...message.payload, images: [] },
-    });
-  }
+  return sendToTab(tabId, message);
 }
 
 async function ensureSourceAccess(tab, interactive = false) {
@@ -3303,7 +3390,9 @@ async function sendToTab(tabId, message) {
     }
   };
   let response = await deliver();
-  const stale = !response?.ok || (message?.type === "GET_PAGE_CONTEXT" && response?.result?.rev !== expectedRev);
+  const stale = !response
+    || /未知页面请求/.test(response?.error || "")
+    || (message?.type === "GET_PAGE_CONTEXT" && response?.result?.rev !== expectedRev);
   if (stale) {
     await chrome.scripting.executeScript({
       target: { tabId },
@@ -3345,11 +3434,13 @@ function updateCharCount() {
   const isThread = plan.parts.length >= 2;
   const weighted = xWeightedLength(text);
   document.body.dataset.thread = isThread ? "1" : "0";
-  if (els.fillNextThreadBtn) els.fillNextThreadBtn.hidden = !isThread;
+  if (els.fillNextThreadBtn) els.fillNextThreadBtn.hidden = !(isThread && threadFillStarted);
   if (els.threadProgress) {
     els.threadProgress.hidden = !isThread;
     els.threadProgress.textContent = isThread
-      ? `线程进度：第 ${Math.min(threadFillIndex + 1, plan.parts.length)} / ${plan.parts.length} 条，还剩 ${Math.max(0, plan.parts.length - threadFillIndex - 1)} 条。`
+      ? threadFillStarted
+        ? `线程进度：第 ${Math.min(threadFillIndex + 1, plan.parts.length)} / ${plan.parts.length} 条，还剩 ${Math.max(0, plan.parts.length - threadFillIndex - 1)} 条。`
+        : `线程进度：尚未填入，共 ${plan.parts.length} 条。`
       : "";
   }
   syncButtonGroups();
@@ -3693,6 +3784,12 @@ function renderInsight(lines, fixes = []) {
           updateCharCount();
         }));
       }
+      if (fix?.action === "strip-wechat-url") {
+        card.append(makeButton("去掉原文地址", "tonal", () => {
+          els.output.value = formatPublishDraft("recreate", els.output.value, currentContext || {});
+          updateCharCount();
+        }));
+      }
       if (fix?.action === "split-link") card.append(makeButton("拆到一楼", "tonal", splitDraftLinks));
       if (fix?.action === "need-list") {
         card.append(makeButton("改成清单体", "tonal", () => {
@@ -3842,15 +3939,38 @@ async function sendQuote() {
   if (!(await ensurePageContent())) return;
   const text = els.output.value.trim();
   if (!text) return setHint("还没有可发送的引用评语。", true);
-  const ok = await confirmAction("确认发送这条引用？", previewMode ? "预览模式不会真的发到 X。" : "发送前请再看一遍草稿。插件不会自动连发。");
+  if (xWeightedLength(text) > postLimit) {
+    setHint(`当前加权 ${xWeightedLength(text)} / ${postLimit}，超过额度。请先改短引用评语。`, true);
+    return;
+  }
+  const ok = await confirmAction("确认发送这条引用？", previewMode ? "预览模式不会真的发到 X。" : "发送前请再看一遍草稿。将写入引用框后提交。插件不会自动连发。");
   if (!ok) return setHint("已取消发送引用。");
   if (previewMode) return setHint("预览模式不会发送引用。");
-  await fillQuote();
   const tab = await getPostTab();
+  await focusTab(tab.id);
   const images = await draftImagesForPublish();
-  const response = await sendComposerPayload(tab.id, { type: "SUBMIT_COMPOSER", payload: { text, mode: "post", images } });
+  let response = await sendComposerPayload(tab.id, {
+    type: "SUBMIT_QUOTE",
+    payload: { text, images, alt: draftImageState?.alt || "" },
+  });
+  if (response?.ok && response.result?.step === "confirm-overwrite") {
+    const overwrite = await confirmAction("覆盖引用框里的内容？", response.result.reason || "引用框里已有未发送内容。确认后才会覆盖。");
+    if (!overwrite) return setHint("已取消引用。引用框里的原文还在。");
+    response = await sendComposerPayload(tab.id, {
+      type: "SUBMIT_QUOTE",
+      payload: { text, images, alt: draftImageState?.alt || "", overwrite: true },
+    });
+  }
   if (!response?.ok) throw new Error(response?.error || "引用发送失败");
-  setHint(response.result?.submitted ? "已提交引用。请在 X 页面确认是否发出。" : response.result?.reason || "引用已填入，但还没有发出。", !response.result?.submitted);
+  lastAttachMode = "quote";
+  if (response.result?.submitted) {
+    const verified = await verifyComposerSubmit(tab.id, "quote", text);
+    if (!verified) showFillRecover(true);
+    setHint(verified ? "已提交引用。请在 X 页面确认是否发出。" : "已点发送，但引用框里还留着原文。请到 X 页面确认。", !verified);
+    return;
+  }
+  if (response.result?.filled && images.length && !response.result?.attached) showFillRecover(true);
+  setHint(response.result?.reason || "引用已填入，但还没有发出。", true);
 }
 
 async function openRepostSource() {
@@ -3958,22 +4078,28 @@ async function fillQuote() {
   if (!(await ensurePageContent())) return;
   const text = els.output.value.trim();
   if (!text) return setHint("还没有可填入的引用评语。", true);
+  if (xWeightedLength(text) > postLimit) {
+    setHint(`当前加权 ${xWeightedLength(text)} / ${postLimit}，超过额度。请先改短引用评语。`, true);
+    return;
+  }
   const images = await draftImagesForPublish();
   const ok = await confirmAction(
     "确认写入引用框？",
-    previewMode ? "预览模式不会真的写入 X。" : images.length ? `${text}\n\n将同时把 ${images.length} 张配图插入引用框。` : text
+    previewMode ? "预览模式不会真的写入 X。目标：引用框。" : images.length ? `将写入引用框。\n\n${text}\n\n将同时把 ${images.length} 张配图插入引用框。` : `将写入引用框。\n\n${text}`
   );
   if (!ok) return setHint("已取消引用。");
   if (previewMode) return setHint("预览模式不会打开引用框。");
   const tab = await getPostTab();
   await focusTab(tab.id);
-  let response = await sendComposerPayload(tab.id, { type: "OPEN_QUOTE", payload: { text, images } });
+  let response = await sendComposerPayload(tab.id, { type: "OPEN_QUOTE", payload: { text, images, alt: draftImageState?.alt || "" } });
   if (response?.ok && response.result?.step === "confirm-overwrite") {
     const overwrite = await confirmAction("覆盖引用框里的内容？", response.result.reason || "引用框里已有未发送内容。确认后才会覆盖。");
     if (!overwrite) return setHint("已取消引用。引用框里的原文还在。");
-    response = await sendComposerPayload(tab.id, { type: "OPEN_QUOTE", payload: { text, images, overwrite: true } });
+    response = await sendComposerPayload(tab.id, { type: "OPEN_QUOTE", payload: { text, images, alt: draftImageState?.alt || "", overwrite: true } });
   }
   if (!response?.ok) throw new Error(response?.error || "引用失败");
+  lastAttachMode = "quote";
+  showFillRecover(Boolean(response.result?.filled && images.length && !response.result?.attached) || response.result?.filled === false);
   setHint(
     response.result?.opened
       ? response.result?.filled === false
@@ -4285,6 +4411,7 @@ function toBulletList(text) {
 
 function appendMissingSource(text, context = {}) {
   const drafted = formatPublishDraft("recreate", text, context);
+  if (context.sourceKind === "wechat") return drafted;
   const url = String(context.tweetUrl || context.url || "").trim();
   if (!url || drafted.includes(url) || drafted.includes(url.replace(/^https?:\/\//, ""))) return drafted;
   return `${drafted}\n\n来源：${url}`;
@@ -4340,7 +4467,7 @@ async function compressImageSrc(src, spec) {
 
 async function exportFullBackup() {
   const payload = previewMode ? {} : await send("EXPORT_BACKUP");
-  payload.version = globalThis.chrome?.runtime?.getManifest?.().version || "0.19.0";
+  payload.version = globalThis.chrome?.runtime?.getManifest?.().version || "0.20.0";
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -4474,11 +4601,11 @@ async function retryAttachImages() {
   if (previewMode) return setHint("预览模式不会插入配图。");
   const images = await draftImagesForPublish();
   if (!images.length) return setHint("还没有可插入的配图。", true);
-  const tab = await ensurePublishTab();
+  const tab = lastAttachMode === "quote" ? await getPostTab() : await ensurePublishTab();
   await focusTab(tab.id);
   const response = await sendComposerPayload(tab.id, {
     type: "ATTACH_IMAGES",
-    payload: { mode: "post", images, alt: draftImageState?.alt || "" },
+    payload: { mode: lastAttachMode, images, alt: draftImageState?.alt || "" },
   });
   if (!response?.ok) throw new Error(response?.error || "重试插入配图失败");
   if (response.result?.attached) {

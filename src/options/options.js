@@ -1,4 +1,5 @@
 import { PROVIDER_PRESETS } from "../lib/defaults.js";
+import { readSavedTemperature } from "../lib/generation.js";
 import { originFromBaseUrl } from "../lib/storage.js";
 
 const els = {
@@ -29,7 +30,11 @@ if (!globalThis.chrome?.runtime?.sendMessage) {
 
 async function init() {
   const stored = await chrome.storage.local.get("xops.theme");
-  document.documentElement.dataset.theme = stored["xops.theme"] || "system";
+  const theme = stored["xops.theme"] || "system";
+  document.documentElement.dataset.theme = theme;
+  els.themeSwitch?.querySelectorAll("button[data-theme-choice]").forEach((button) => {
+    button.classList.toggle("active", button.dataset.themeChoice === theme);
+  });
   fillProviders();
   const settings = await send("GET_SETTINGS");
   applySettings(settings);
@@ -37,6 +42,7 @@ async function init() {
   els.saveBtn.addEventListener("click", save);
   els.testBtn.addEventListener("click", test);
   els.toggleApiKeyBtn?.addEventListener("click", toggleApiKeyVisibility);
+  bindMaskedApiKeyInput(els.apiKey);
   els.themeSwitch?.addEventListener("click", (event) => {
     const button = event.target.closest("button[data-theme-choice]");
     if (!button) return;
@@ -99,7 +105,7 @@ function readForm() {
     baseUrl: els.baseUrl.value.trim(),
     apiKey: els.apiKey.dataset.masked === "1" ? storedApiKey : els.apiKey.value.trim(),
     model: els.model.value.trim(),
-    temperature: Number(els.temperature.value) || 0.7,
+    temperature: readSavedTemperature(els.temperature.value),
     imageModel: els.imageModel?.value.trim() || "",
     postLimit: Number(els.postLimit?.value) === 25000 ? 25000 : 280,
   };
@@ -109,7 +115,8 @@ async function save() {
   try {
     const payload = readForm();
     await authorize(payload.baseUrl);
-    await send("SAVE_SETTINGS", payload);
+    const saved = await send("SAVE_SETTINGS", payload);
+    applySettings(saved || payload);
     setStatus("已保存。接口授权完成后，回到侧栏即可生成草稿。");
   } catch (error) {
     setStatus(error.message || String(error), true);
@@ -123,6 +130,7 @@ async function test() {
     await send("SAVE_SETTINGS", payload);
     setStatus("正在测试连接…");
     const result = await send("TEST_LLM", payload);
+    applySettings({ ...payload, apiKey: payload.apiKey });
     setStatus(`连接成功：${result.model} 返回「${result.text}」`);
   } catch (error) {
     setStatus(error.message || String(error), true);
@@ -142,6 +150,20 @@ async function send(type, payload) {
   const response = await chrome.runtime.sendMessage({ type, payload });
   if (!response?.ok) throw new Error(response?.error || "插件后台没有响应");
   return response.result;
+}
+
+function bindMaskedApiKeyInput(input) {
+  if (!input || input.dataset.maskBound === "1") return;
+  input.dataset.maskBound = "1";
+  const unlock = () => {
+    if (input.dataset.masked !== "1") return;
+    input.value = "";
+    input.dataset.masked = "0";
+  };
+  input.addEventListener("keydown", (event) => {
+    if (event.key.length === 1 || event.key === "Backspace" || event.key === "Delete") unlock();
+  });
+  input.addEventListener("paste", unlock);
 }
 
 function setStatus(text, isError = false) {

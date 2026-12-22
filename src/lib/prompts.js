@@ -1,5 +1,6 @@
 import { classifyImageIntent } from "./image-prompt.js";
 import { promptSourceText, PROMPT_VERSION } from "./generation.js";
+import { stripWechatArticleUrls } from "./ops.js";
 import { githubOpenSourceUrl, sourceHomeUrl } from "./source.js";
 
 const TONE_HINT = {
@@ -63,7 +64,7 @@ function actionInstruction(action, context = {}) {
       return "任务：根据当前讨论页可见的问题和回答，写一条可发布的 X 内容。分清提问、已有回答和你的判断。不要编造未出现的结论或票数。正文里保留来源链接。一条说不完就改成线程。";
     }
     if (source === "wechat") {
-      return "任务：把当前公众号文章改写成可发布的 X 内容。只使用给定正文和配图说明，不补写未出现的结论、数据或作者态度。正文里保留来源链接。一条说不完就改成线程。";
+      return "任务：把当前公众号文章整理成可发布的 X 内容。只使用给定正文和配图说明，不补写未出现的结论、数据或作者态度。草稿里不要写公众号原文地址或原文链接。文章里提到的项目地址、仓库地址可以保留。为了方便扫读，第一行钩子、线程每一条的开头，以及每一条清单和主要段落，都放一个贴切的表情符号，每处只用一个。不要连续堆三个以上表情。一条说不完就改成线程。";
     }
     if (source === "bilibili" || source === "youtube") {
       return "任务：根据当前视频页可见的标题、简介和字幕，写一条可发布的 X 内容。不要假装看过未提供的视频内容。正文里保留来源链接。一条说不完就改成线程。";
@@ -181,6 +182,10 @@ function githubRepoUrlFromContext(context = {}) {
 }
 
 function formatContext(context = {}) {
+  const wechat = context.sourceKind === "wechat";
+  const tweetText = wechat ? stripWechatArticleUrls(context.tweetText) : context.tweetText;
+  const pageText = wechat ? stripWechatArticleUrls(context.pageText) : context.pageText;
+  const selection = wechat ? stripWechatArticleUrls(context.selection) : context.selection;
   const replies = Array.isArray(context.replies)
     ? context.replies
         .slice(0, 12)
@@ -189,15 +194,15 @@ function formatContext(context = {}) {
     : "";
   const lines = [
     context.sourceKind ? `材料来源：${context.sourceKind}` : "",
-    context.url ? `页面 URL：${context.url}` : "",
+    context.url && !wechat ? `页面 URL：${context.url}` : "",
     context.author ? `作者：${context.author}` : "",
-    context.tweetText ? `${context.sourceKind && context.sourceKind !== "x" ? "当前材料正文" : "当前帖正文"}：\n${promptSourceText(context.tweetText, context)}` : "",
+    tweetText ? `${context.sourceKind && context.sourceKind !== "x" ? "当前材料正文" : "当前帖正文"}：\n${promptSourceText(tweetText, context)}` : "",
     replies ? `相关评论：\n${replies}` : "",
-    context.selection && context.selection !== context.tweetText ? `用户选中文本：\n${context.selection}` : "",
+    selection && selection !== tweetText ? `用户选中文本：\n${selection}` : "",
     context.pageKind ? `页面类型：${context.pageKind}` : "",
     context.pageTitle ? `页面标题：${context.pageTitle}` : "",
-    context.pageText && context.pageText !== context.tweetText && !String(context.tweetText || "").includes(context.pageText)
-      ? `页面摘录：\n${context.pageText}`
+    pageText && pageText !== tweetText && !String(tweetText || "").includes(pageText)
+      ? `页面摘录：\n${pageText}`
       : "",
     context.query ? `当前搜索词：${context.query}` : "",
     context.imageCount ? `配图张数：${context.imageCount}` : "",

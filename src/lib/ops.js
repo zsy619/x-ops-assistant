@@ -204,6 +204,7 @@ export function ensureGithubTweetDraft(text, context = {}) {
 
 export function ensureSourceTweetDraft(text, context = {}) {
   const kind = context.sourceKind || "";
+  if (kind === "wechat") return ensureWechatTweetDraft(text);
   if (!["github", "gitlab", "gitee", "npm", "pypi", "huggingface"].includes(kind)) return String(text || "").trim();
   const raw = String(context.tweetUrl || context.url || "").trim();
   const url = sourceHomeUrl(raw, kind) || raw;
@@ -260,6 +261,64 @@ function emojiForLine(text) {
   return rules.find(([pattern]) => pattern.test(text))?.[1] || "";
 }
 
+const WECHAT_URL = /https?:\/\/(?:mp\.)?weixin\.qq\.com\/\S+/gi;
+const WECHAT_EMOJI_FALLBACK = ["✨", "📌", "👉", "✅", "💡", "🧩", "📝", "🔍"];
+
+export function stripWechatArticleUrls(text) {
+  return String(text || "")
+    .replace(WECHAT_URL, "")
+    .replace(/^[ \t]*(?:原文地址|原文链接|原文|来源链接|来源|链接)[:：]\s*$/gm, "")
+    .replace(/(?:原文地址|原文链接|原文|来源链接)[:：]\s*$/gm, "")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+export function ensureWechatTweetDraft(text) {
+  return decorateWechatEmoji(stripWechatArticleUrls(text));
+}
+
+export function decorateWechatEmoji(text) {
+  let fallbackIndex = 0;
+  return String(text || "")
+    .split("\n")
+    .map((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return "";
+      if (/^\d+\s*\/\s*$/.test(trimmed)) return trimmed;
+      const thread = trimmed.match(/^(\d+\s*\/\s*)(.+)$/);
+      const bullet = trimmed.match(/^[-•*]\s+(.*)$/);
+      const raw = thread ? thread[2] : bullet ? bullet[1] : trimmed;
+      if (/^\p{Extended_Pictographic}/u.test(raw)) {
+        return thread ? `${thread[1]}${raw}` : bullet ? `- ${raw}` : raw;
+      }
+      if (/^https?:\/\//i.test(raw)) {
+        const marked = `🔗 ${raw}`;
+        return thread ? `${thread[1]}${marked}` : marked;
+      }
+      const emoji = wechatEmojiForLine(raw) || WECHAT_EMOJI_FALLBACK[fallbackIndex % WECHAT_EMOJI_FALLBACK.length];
+      fallbackIndex += 1;
+      if (thread) return `${thread[1]}${emoji} ${raw}`;
+      if (bullet) return `- ${emoji} ${raw}`;
+      return `${emoji} ${raw}`;
+    })
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function wechatEmojiForLine(text) {
+  const rules = [
+    [/打印|套打|模板|票据|pdf|svg/i, "🖨️"],
+    [/订单|数据|json|csv|erp|字段/i, "📦"],
+    [/限制|注意|边界|不做|免弹/i, "⚠️"],
+    [/控件|功能|支持|可以|实现/i, "✅"],
+    [/理解|判断|适合|场景/i, "💡"],
+    [/开源|仓库|github|项目/i, "📂"],
+  ];
+  return rules.find(([pattern]) => pattern.test(text))?.[1] || emojiForLine(text);
+}
+
 function draftKeepsSource(draft, sourceUrl) {
   const bare = sourceUrl.replace(/^https?:\/\//, "").replace(/\/$/, "");
   if (draft.includes(sourceUrl) || draft.includes(bare)) return true;
@@ -302,6 +361,10 @@ export function localPublishCheck(text, context = {}) {
     if (repoKinds.includes(context.sourceKind)) {
       const coverage = sourceCoverageIssue(draft, context.tweetText || context.pageText || "");
       if (coverage) issues.push(coverage);
+    }
+  } else if (draft && context.sourceKind === "wechat") {
+    if (/mp\.weixin\.qq\.com/i.test(draft)) {
+      issues.push("公众号草稿尽量不要带原文地址。");
     }
   } else if (draft && context.sourceKind && context.sourceKind !== "x" && sourceUrl && !draftKeepsSource(draft, sourceUrl)) {
     issues.push("外部材料改写后应保留来源链接，方便读者核对。");
@@ -408,6 +471,7 @@ export function sourceCoverageIssue(draft = "", source = "") {
 }
 
 export function publishFixFor(issue = "") {
+  if (/公众号草稿尽量不要带原文地址/.test(issue)) return { issue, action: "strip-wechat-url" };
   if (/开源地址|项目地址|来源链接/.test(issue)) return { issue, action: "append-source" };
   if (/清单体|可能有遗漏/.test(issue)) return { issue, action: "need-list" };
   if (/外链可能打断/.test(issue)) return { issue, action: "split-link" };

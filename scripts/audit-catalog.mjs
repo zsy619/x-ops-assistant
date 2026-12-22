@@ -1,6 +1,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { FEATURE_CATALOG, catalogStats } from "../src/lib/catalog.js";
 
+const manifest = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8"));
+
 const sidepanel = readFileSync(new URL("../src/sidepanel/sidepanel.html", import.meta.url), "utf8");
 const buttons = [...sidepanel.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map((item) => item[1].trim());
 const stats = catalogStats();
@@ -10,7 +12,7 @@ const unmatched = delivered.filter((item) => !buttons.some((label) => item.name.
 const lines = [
   "# 目录对账",
   "",
-  `盘点版本：0.16.1`,
+  `盘点版本：${manifest.version}`,
   "",
   `- 目录合计：${stats.total}`,
   `- 已交付：${stats.byStatus["已交付"] || 0}`,

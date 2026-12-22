@@ -1,11 +1,15 @@
-export const PROMPT_VERSION = "0.19.0";
+export const PROMPT_VERSION = "0.20.0";
 
 const LOW_TEMP_ACTIONS = new Set(["check", "risk", "keywords", "facts", "digest", "faq", "dissent", "analyze"]);
 const MID_TEMP_ACTIONS = new Set(["imagePrompt", "imageAlt", "translate"]);
 
+export function readSavedTemperature(value, fallback = 0.7) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : fallback;
+}
+
 export function temperatureForAction(action, base = 0.7) {
-  const value = Number(base);
-  const fallback = Number.isFinite(value) ? value : 0.7;
+  const fallback = readSavedTemperature(base);
   if (LOW_TEMP_ACTIONS.has(action)) return Math.min(fallback, 0.3);
   if (MID_TEMP_ACTIONS.has(action)) return Math.min(fallback, 0.5);
   return fallback;

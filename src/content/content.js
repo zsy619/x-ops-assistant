@@ -3,7 +3,7 @@
   if (isSameLiveSession()) return;
   teardownPreviousSession();
 
-  const CONTENT_REV = "0.19.0";
+  const CONTENT_REV = "0.20.0";
   const CONTENT_MESSAGE_TYPES = new Set([
     "PING",
     "GET_PAGE_CONTEXT",
@@ -18,6 +18,7 @@
     "UNREPOST_TWEET",
     "REPLY_TO_TWEET",
     "OPEN_QUOTE",
+    "SUBMIT_QUOTE",
     "ATTACH_IMAGES",
     "VERIFY_COMPOSER",
   ]);
@@ -642,6 +643,21 @@ function findReplyComposer() {
   return listEditors().find((box) => composerMode(box) === "reply") || null;
 }
 
+function findQuoteComposer() {
+  const dialog = [...document.querySelectorAll('[role="dialog"]')].find((node) => /引用|Quote/.test(node.innerText || ""));
+  if (dialog) {
+    const box = listEditors().find((editor) => dialog.contains(editor));
+    if (box) return box;
+  }
+  return findPostComposer();
+}
+
+function findComposerByMode(mode) {
+  if (mode === "reply") return findReplyComposer();
+  if (mode === "quote") return findQuoteComposer();
+  return findPostComposer();
+}
+
 function findComposeTrigger() {
   return (
     document.querySelector('[data-testid="SideNav_NewTweet_Button"]') ||
@@ -1093,6 +1109,43 @@ async function submitComposer(text, mode = "post", images = [], alt = "") {
   return { ...filled, submitted: true, verified, mode };
 }
 
+async function submitQuote(text, images = [], alt = "", overwrite = false) {
+  let box = findQuoteComposer();
+  if (!box) box = await openQuoteComposer();
+  if (!box) return { filled: false, submitted: false, reason: "没有打开引用撰写框。" };
+  const existing = normalizeComposerText(editorText(box));
+  const target = normalizeComposerText(text);
+  if (text && existing && existing !== target && !overwrite) {
+    return { filled: false, submitted: false, step: "confirm-overwrite", reason: "引用框里已有未发送内容。确认后才会覆盖。" };
+  }
+  if (text && existing !== target) {
+    const wrote = fillBox(box, text) && composerHasFullText(editorText(box), text);
+    if (!wrote) return { filled: false, submitted: false, reason: "引用框没有写入完整草稿。请再试一次，或手动粘贴。" };
+  }
+  const media = await attachComposerImages(box, await resolvePublishImages(images));
+  const altResult = await writeComposerAlt(box, alt);
+  if (images.length && !media.attached) {
+    return {
+      filled: true,
+      submitted: false,
+      attached: 0,
+      altWrote: Boolean(altResult.wrote),
+      reason: media.reason || "文字已填入，但配图没有插入引用框。请手动添加图片后再发送。",
+    };
+  }
+  await sleep(250);
+  const button = findSubmitButton("post", box);
+  if (!button || button.getAttribute("aria-disabled") === "true" || button.disabled) {
+    return { filled: true, submitted: false, attached: media.attached || 0, altWrote: Boolean(altResult.wrote), reason: "引用已填入，但 X 还不允许发送。请按页面规则改完后手动发送。" };
+  }
+  button.click();
+  await sleep(700);
+  const after = findQuoteComposer();
+  const remaining = after ? normalizeComposerText(editorText(after)) : "";
+  const verified = !after || !remaining || remaining !== normalizeComposerText(text);
+  return { filled: true, submitted: true, verified, attached: media.attached || 0, altWrote: Boolean(altResult.wrote), mode: "quote" };
+}
+
 function actionRoot() {
   return findPrimaryTweet() || (detectPageKind() === "article" ? document : null);
 }
@@ -1329,12 +1382,22 @@ async function handleMessage(message) {
           return { opened: true, filled: false, attached: 0, mediaReason: "", reason: "引用框没有写入完整草稿。请再试一次，或手动粘贴。" };
         }
         const media = await attachComposerImages(box, await resolvePublishImages(message.payload?.images || []));
-        return { opened: true, filled: Boolean(text), attached: media.attached || 0, mediaReason: media.reason || "" };
+        const altResult = await writeComposerAlt(box, message.payload?.alt || "");
+        return { opened: true, filled: Boolean(text), attached: media.attached || 0, altWrote: Boolean(altResult.wrote), mediaReason: media.reason || "" };
       });
+    case "SUBMIT_QUOTE":
+      return withComposerLock(() =>
+        submitQuote(
+          String(message.payload?.text || ""),
+          message.payload?.images || [],
+          message.payload?.alt || "",
+          Boolean(message.payload?.overwrite)
+        )
+      );
     case "ATTACH_IMAGES":
       return withComposerLock(async () => {
         const mode = message.payload?.mode || "post";
-        const box = mode === "reply" ? findReplyComposer() : findPostComposer();
+        const box = findComposerByMode(mode);
         if (!box) return { attached: 0, reason: "没有找到可插入配图的输入框。" };
         const media = await attachComposerImages(box, await resolvePublishImages(message.payload?.images || []));
         const altResult = await writeComposerAlt(box, message.payload?.alt || "");
@@ -1342,7 +1405,7 @@ async function handleMessage(message) {
       });
     case "VERIFY_COMPOSER": {
       const mode = message.payload?.mode || "post";
-      const box = mode === "reply" ? findReplyComposer() : findPostComposer();
+      const box = findComposerByMode(mode);
       const remaining = box ? normalizeComposerText(editorText(box)) : "";
       return { open: Boolean(box), empty: !remaining, remaining };
     }

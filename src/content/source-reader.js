@@ -3,7 +3,7 @@
   if (isSameLiveSession()) return;
   teardownPreviousSession();
 
-  const CONTENT_REV = "0.19.0";
+  const CONTENT_REV = "0.20.0";
   const MAX_WECHAT = 16000;
   const MAX_GITHUB = 48000;
   let lastSignature = "";
@@ -36,6 +36,7 @@
     hrefObserver?.disconnect();
     window.removeEventListener("popstate", scheduleEmit);
     window.removeEventListener("hashchange", scheduleEmit);
+    document.removeEventListener("visibilitychange", onSourceVisibility);
   };
 
   function isRuntimeAlive() {
@@ -69,9 +70,15 @@
     globalThis.__xopsSourceReady = false;
   }
 
+  function onSourceVisibility() {
+    if (document.hidden) hrefObserver?.disconnect();
+    else hrefObserver?.observe(document.documentElement, { childList: true, subtree: true });
+  }
+
   function startTracking() {
     window.addEventListener("popstate", scheduleEmit);
     window.addEventListener("hashchange", scheduleEmit);
+    document.addEventListener("visibilitychange", onSourceVisibility);
     const observer = new MutationObserver(() => scheduleEmit());
     observer.observe(document.documentElement, { childList: true, subtree: true });
     hrefTimer = setInterval(() => {

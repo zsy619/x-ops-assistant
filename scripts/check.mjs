@@ -11,7 +11,7 @@ import {
 } from "../src/lib/image-prompt.js";
 import { buildMessages } from "../src/lib/prompts.js";
 import { clipSourceText, detectSourceKind, githubOpenSourceUrl, parseGithubUrl, parseRepoUrl, sourceHomeUrl } from "../src/lib/source.js";
-import { outlineSourceText, promptSourceText, temperatureForAction } from "../src/lib/generation.js";
+import { outlineSourceText, promptSourceText, readSavedTemperature, temperatureForAction } from "../src/lib/generation.js";
 import { requestHeaders } from "../src/lib/llm.js";
 import { hasPageContent, normalizePageContext } from "../src/lib/context.js";
 import { threadFillPlan } from "../src/sidepanel/thread.js";
@@ -24,6 +24,7 @@ import {
   engagementSnapshot,
   extractEntities,
   ensureGithubTweetDraft,
+  ensureWechatTweetDraft,
   firstLineCheck,
   foldPreview,
   goldenWindowNotes,
@@ -80,8 +81,9 @@ assert(buildSearchQueryWithOps({ base: "grok", lang: "zh", minFaves: 10, replies
 assert(buildSearchQueryWithOps({ base: "grok", minRetweets: 5, verified: true, question: true }).includes("min_retweets:5"), "search ops min retweets");
 assert(normalizeThreadNumbers("1. 先看评论\n2. 再决定回复") === "1/ 先看评论\n\n2/ 再决定回复", "normalize thread numbers");
 assert(localPublishCheck("看 https://bit.ly/demo 再决定", { tweetText: "原文" }).issues.some((item) => item.includes("短链")), "short link warning");
-assert(localPublishCheck("这篇材料值得看。", { sourceKind: "wechat", url: "https://mp.weixin.qq.com/s/demo", tweetText: "原文很长而且完全不同" }).issues.some((item) => item.includes("来源链接")), "external drafts are asked to keep the source link");
-assert(!localPublishCheck("原文见 https://mp.weixin.qq.com/s/demo", { sourceKind: "wechat", url: "https://mp.weixin.qq.com/s/demo?utm_source=x", tweetText: "原文很长而且完全不同" }).issues.some((item) => item.includes("来源链接")), "source link check accepts the same article path without tracking parameters");
+assert(!localPublishCheck("这篇材料值得看。", { sourceKind: "wechat", url: "https://mp.weixin.qq.com/s/demo", tweetText: "原文很长而且完全不同" }).issues.some((item) => item.includes("来源链接")), "WeChat drafts are not asked to keep the original article link");
+assert(localPublishCheck("原文见 https://mp.weixin.qq.com/s/demo", { sourceKind: "wechat", url: "https://mp.weixin.qq.com/s/demo?utm_source=x", tweetText: "原文很长而且完全不同" }).issues.some((item) => item.includes("原文地址")), "WeChat drafts flag leftover original article links");
+assert(localPublishCheck("这篇材料值得看。", { sourceKind: "zhihu", url: "https://zhuanlan.zhihu.com/p/demo", tweetText: "原文很长而且完全不同" }).issues.some((item) => item.includes("来源链接")), "other external drafts are still asked to keep the source link");
 assert(mentionAfterLimit(`${"字".repeat(200)} @lateuser`).includes("@lateuser"), "mention after 280");
 assert(draftLengthAdvice("短帖", 280).weighted === 4, "length advice weighted");
 
@@ -113,7 +115,7 @@ assert(content.includes("readTweetText"), "content script joins every visible po
 assert(content.includes("readViews"), "content script reads views from the status timestamp row");
 assert(content.includes('data-article-part="body"'), "content script reads current X articles");
 assert(content.includes("collectContextWhenReady"), "refresh waits for post or article text");
-assert(content.includes('CONTENT_REV = "0.19.0"'), "content script reports the reader revision");
+assert(content.includes('CONTENT_REV = "0.20.0"'), "content script reports the reader revision");
 const sourceReader = readFileSync(new URL("../src/content/source-reader.js", import.meta.url), "utf8");
 assert(sourceReader.includes("#js_content"), "source reader reads WeChat article bodies");
 assert(sourceReader.includes("github-file") && sourceReader.includes("/raw/"), "source reader reads GitHub files");
@@ -122,7 +124,7 @@ assert(sourceReader.includes("readZhihuPage") && sourceReader.includes("readGene
 assert(sourceReader.includes("readVideoPage") && sourceReader.includes("没有读到字幕"), "video sources only use visible title, description, and captions");
 assert(sourceReader.includes("joinedText"), "video captions join every visible subtitle segment");
 assert(sourceReader.includes('meta[name="${property}"]'), "source reader reads both Open Graph and name metadata");
-assert(sourceReader.includes('CONTENT_REV = "0.19.0"'), "source reader reports the reader revision");
+assert(sourceReader.includes('CONTENT_REV = "0.20.0"'), "source reader reports the reader revision");
 assert(sourceReader.includes("startTracking"), "source reader follows in-page navigation");
 assert(sourceReader.includes("emitGeneration"), "source reader ignores stale page reads after navigation");
 assert(sourceReader.includes("请打开一篇掘金文章后再刷新"), "source reader rejects Juejin homepages");
@@ -199,7 +201,7 @@ assert(sidepanelCss.includes("min-height: 0"), "side panel scroll region can shr
 assert(sidepanelCss.includes("::-webkit-scrollbar"), "side panel shows a visible scrollbar");
 assert(sidepanelCss.includes("overflow-y: scroll"), "side panel keeps the scrollbar visible");
 assert(sidepanelHtml.indexOf('class="scroll"') < sidepanelHtml.indexOf('class="context-strip"'), "current post sits inside the page scroll region");
-assert(manifest.version === "0.19.0", "manifest version matches the reader revision");
+assert(manifest.version === "0.20.0", "manifest version matches the reader revision");
 assert(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version === manifest.version, "package version matches the manifest");
 assert(sidepanelHtml.includes(`v${manifest.version}`), "settings dialog shows the current version");
 assert(sidepanel.includes(`"${manifest.version}"`), "side panel falls back to the current version");
@@ -388,11 +390,14 @@ assert(parseGithubUrl("https://github.com/owner/repo/wiki/Home")?.kind === "wiki
 assert(parseRepoUrl("https://gitlab.com/owner/repo/-/releases/v1.2.3", "gitlab.com")?.kind === "release", "GitLab release URLs are parsed");
 assert(sourceReader.includes("github-release") && sourceReader.includes("releaseNotes"), "source reader reads GitHub release notes");
 assert(clipSourceText("a".repeat(20), 8).includes("后文已截断"), "long source text is clipped before prompting");
-assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "wechat", tweetText: "文章" } }).some((item) => item.content.includes("保留来源链接")), "WeChat recreate asks for an X rewrite with the source link");
+assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "wechat", tweetText: "文章" } }).some((item) => item.content.includes("不要写公众号原文地址") && item.content.includes("表情符号")), "WeChat recreate omits the original article URL and asks for emojis");
+assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "wechat", url: "https://mp.weixin.qq.com/s/demo", tweetText: "来源：文章\n\n链接：https://mp.weixin.qq.com/s/demo\n\n正文" } }).every((item) => !item.content.includes("https://mp.weixin.qq.com/s/demo")), "WeChat prompts omit the original article URL from context");
 assert(githubOpenSourceUrl("https://github.com/x-half/voice-clone-tts/blob/main/README.md") === "https://github.com/x-half/voice-clone-tts", "GitHub open-source URL collapses file pages to the repo");
 assert(sourceHomeUrl("https://gitlab.com/group/proj/-/blob/main/README.md", "gitlab") === "https://gitlab.com/group/proj", "GitLab open-source URL collapses file pages to the repo");
 assert(temperatureForAction("check", 0.7) === 0.3, "publish checks use a lower temperature");
 assert(temperatureForAction("recreate", 0) === 0, "temperature 0 stays 0");
+assert(readSavedTemperature(0) === 0, "saved temperature 0 stays 0");
+assert(readSavedTemperature("0") === 0, "saved temperature string 0 stays 0");
 assert(threadFillPlan("1/ 先看功能\n\n2/ 再看来源").text === "先看功能", "thread fill starts with the first part");
 assert(threadFillPlan("1/ 先看功能\n\n2/ 再看来源", 1).label === "2/2", "thread fill can advance to the next part");
 const longPostDraft = [
@@ -472,15 +477,19 @@ assert(sidepanelHtml.includes('id="copyImagePromptBtn"'), "failed image generati
 assert(sidepanelHtml.includes('id="toggleApiKeyBtn"'), "settings can reveal the API key");
 assert(sidepanelHtml.includes('id="clearLocalDataBtn"'), "library can clear local records without removing the API key");
 assert(content.includes("confirm-overwrite"), "fill asks before overwriting unsent composer text");
-assert(backupSummary({ version: "0.19.0", library: [1] }).includes("版本 0.19.0"), "backup summary shows the export version");
+assert(backupSummary({ version: "0.20.0", library: [1] }).includes("版本 0.20.0"), "backup summary shows the export version");
 assert(sidepanelHtml.includes('id="copyAnalysisBtn"'), "analysis can be copied from the analysis pane");
 assert(sidepanelHtml.includes('id="retryAttachBtn"'), "failed image inserts can be retried");
 assert(sidepanelHtml.includes('id="threadProgress"'), "thread drafts show fill progress");
 assert(sidepanelHtml.includes('id="draftHistoryFilter"'), "draft history can be searched");
-assert(content.includes("ATTACH_IMAGES") && content.includes("VERIFY_COMPOSER"), "content script can retry images and verify submit");
-assert(sidepanel.includes("maskApiKey"), "settings mask the stored API key");
+assert(content.includes("ATTACH_IMAGES") && content.includes("VERIFY_COMPOSER") && content.includes("SUBMIT_QUOTE"), "content script can retry images, verify submit, and send quotes");
+assert(sidepanel.includes("maskApiKey") && sidepanel.includes("bindMaskedApiKeyInput"), "settings mask the stored API key and unlock it on edit");
+assert(sidepanel.includes("canReuseLastSuccessful") && sidepanel.includes("VERIFY_COMPOSER") && sidepanel.includes("SUBMIT_QUOTE"), "side panel keeps stale text only for the same URL and verifies quote send");
+assert(sourceReader.includes("visibilitychange") && sourceReader.includes("onSourceVisibility"), "source reader pauses DOM observation in background tabs");
+assert(readFileSync(new URL("../scripts/audit-catalog.mjs", import.meta.url), "utf8").includes("manifest.version"), "catalog audit uses the current manifest version");
 assert(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts.test, "package exposes a test script");
-assert(llm.includes("include_usage"), "streamed completions request token usage");
+assert(llm.includes("include_usage") && llm.includes("postChat"), "streamed completions request token usage and can retry without stream options");
+assert(readFileSync(new URL("../src/options/options.js", import.meta.url), "utf8").includes("readSavedTemperature"), "options page keeps temperature 0");
 assert(outlineSourceText("a".repeat(2000)).includes("材料提纲"), "long source text is outlined before prompting");
 assert(hasPageContent({ tweetText: "正文" }), "normalized page context treats tweet text as readable");
 assert(normalizePageContext({ pageText: "材料", url: "https://example.com" }).tweetText === "材料", "page text fills missing tweet text");
@@ -495,6 +504,9 @@ assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: 
 assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "arxiv", tweetText: "摘要" } }).some((item) => item.content.includes("不要假装读过摘要之外")), "arXiv rewrites stay within the visible abstract");
 assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "arxiv", pageKind: "arxiv-html", tweetText: "正文" } }).some((item) => item.content.includes("HTML 页可见")), "arXiv HTML pages can use the visible paper text");
 assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "wechat", tweetText: "正文" } }).some((item) => item.content.includes("不补写未出现的结论")), "WeChat rewrites stay inside the visible article");
+assert(!ensureWechatTweetDraft("1/\n我读到一篇介绍 OpenPrint 的文章。\n原文：https://mp.weixin.qq.com/s/demo\n\nhttps://github.com/haiming236/openprint").includes("mp.weixin.qq.com"), "WeChat drafts drop the original article URL");
+assert(ensureWechatTweetDraft("1/\n我读到一篇介绍 OpenPrint 的文章。\n原文：https://mp.weixin.qq.com/s/demo").includes("✨") || /\p{Extended_Pictographic}/u.test(ensureWechatTweetDraft("1/\n我读到一篇介绍 OpenPrint 的文章。")), "WeChat drafts add emoji to the hook");
+assert(ensureWechatTweetDraft("控件方面可以套打。\n\nhttps://github.com/haiming236/openprint").includes("🔗 https://github.com/haiming236/openprint"), "WeChat drafts keep project links and mark them with an emoji");
 assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "stackoverflow", tweetText: "问题" } }).some((item) => item.content.includes("不要编造未出现的结论")), "discussion pages do not invent missing answers");
 assert(buildMessages({ action: "keywords", settings: {}, context: { sourceKind: "arxiv", tweetText: "Transformer" } }).some((item) => item.content.includes("不要搜平台名本身")), "keyword search follows the material topic rather than the source platform");
 assert(sourceReader.includes("octet-stream"), "binary repository files are not treated as readable source text");
