@@ -12,8 +12,13 @@ const els = {
   saveBtn: document.getElementById("saveBtn"),
   testBtn: document.getElementById("testBtn"),
   toggleApiKeyBtn: document.getElementById("toggleApiKeyBtn"),
+  themeSwitch: document.getElementById("themeSwitch"),
+  grantedOrigins: document.getElementById("grantedOrigins"),
+  appVersion: document.getElementById("appVersion"),
   status: document.getElementById("status"),
 };
+
+let storedApiKey = "";
 
 if (!globalThis.chrome?.runtime?.sendMessage) {
   fillProviders();
@@ -32,11 +37,26 @@ async function init() {
   els.saveBtn.addEventListener("click", save);
   els.testBtn.addEventListener("click", test);
   els.toggleApiKeyBtn?.addEventListener("click", toggleApiKeyVisibility);
+  els.themeSwitch?.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-theme-choice]");
+    if (!button) return;
+    document.documentElement.dataset.theme = button.dataset.themeChoice;
+    chrome.storage.local.set({ "xops.theme": button.dataset.themeChoice });
+    els.themeSwitch.querySelectorAll("button").forEach((item) => item.classList.toggle("active", item === button));
+  });
+  const version = chrome.runtime.getManifest().version;
+  if (els.appVersion) els.appVersion.textContent = `v${version}`;
+  const origins = await send("LIST_GRANTED_ORIGINS");
+  if (els.grantedOrigins) els.grantedOrigins.textContent = origins?.length ? `已授权接口：${origins.join("、")}` : "还没有额外授权模型接口域名。";
 }
 
 function toggleApiKeyVisibility() {
   if (!els.apiKey || !els.toggleApiKeyBtn) return;
   const hidden = els.apiKey.type === "password";
+  if (hidden && els.apiKey.dataset.masked === "1") {
+    els.apiKey.value = storedApiKey;
+    els.apiKey.dataset.masked = "0";
+  }
   els.apiKey.type = hidden ? "text" : "password";
   els.toggleApiKeyBtn.textContent = hidden ? "隐藏" : "显示";
   els.toggleApiKeyBtn.setAttribute("aria-pressed", hidden ? "true" : "false");
@@ -56,7 +76,9 @@ function fillProviders() {
 function applySettings(settings) {
   els.provider.value = settings.provider || "openai";
   els.baseUrl.value = settings.baseUrl || "";
-  els.apiKey.value = settings.apiKey || "";
+  storedApiKey = settings.apiKey || "";
+  els.apiKey.value = storedApiKey ? `${"•".repeat(Math.min(12, Math.max(0, storedApiKey.length - 4)))}${storedApiKey.slice(-4)}` : "";
+  els.apiKey.dataset.masked = storedApiKey ? "1" : "0";
   els.model.value = settings.model || "";
   els.temperature.value = settings.temperature ?? 0.7;
   if (els.imageModel) els.imageModel.value = settings.imageModel || "";
@@ -75,7 +97,7 @@ function readForm() {
   return {
     provider: els.provider.value,
     baseUrl: els.baseUrl.value.trim(),
-    apiKey: els.apiKey.value.trim(),
+    apiKey: els.apiKey.dataset.masked === "1" ? storedApiKey : els.apiKey.value.trim(),
     model: els.model.value.trim(),
     temperature: Number(els.temperature.value) || 0.7,
     imageModel: els.imageModel?.value.trim() || "",

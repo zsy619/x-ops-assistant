@@ -755,7 +755,8 @@ body[data-view="ops"] .prefs-bar {
   min-width: 0;
 }
 
-#analysisActionGroup {
+#analysisActionGroup,
+#fillRecoverGroup {
   margin-top: 8px;
 }
 

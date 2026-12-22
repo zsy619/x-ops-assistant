@@ -194,6 +194,15 @@ const els = {
   variantChips: document.getElementById("variantChips"),
   analysisPane: document.getElementById("analysisPane"),
   analysisToDraftBtn: document.getElementById("analysisToDraftBtn"),
+  copyAnalysisBtn: document.getElementById("copyAnalysisBtn"),
+  retryAttachBtn: document.getElementById("retryAttachBtn"),
+  copyDraftRecoverBtn: document.getElementById("copyDraftRecoverBtn"),
+  threadProgress: document.getElementById("threadProgress"),
+  draftHistoryFilter: document.getElementById("draftHistoryFilter"),
+  resetChecklistBtn: document.getElementById("resetChecklistBtn"),
+  saveVoicePresetBtn: document.getElementById("saveVoicePresetBtn"),
+  deleteVoicePresetBtn: document.getElementById("deleteVoicePresetBtn"),
+  grantedOrigins: document.getElementById("grantedOrigins"),
   copyImagePromptBtn: document.getElementById("copyImagePromptBtn"),
   toggleApiKeyBtn: document.getElementById("toggleApiKeyBtn"),
   clearLocalDataBtn: document.getElementById("clearLocalDataBtn"),
@@ -426,6 +435,10 @@ let generationAbort = null;
 let threadFillIndex = 0;
 let lastImagePlan = null;
 let lastImagePrompts = [];
+let storedApiKey = "";
+let lastDialogTrigger = null;
+let draftHistoryFilterText = "";
+let lastSuccessfulContext = null;
 let lockedImageIndexes = new Set();
 const previewMode = !globalThis.chrome?.runtime?.sendMessage;
 const CHECKLIST_ITEMS = [
@@ -757,6 +770,16 @@ function bindWorkspace() {
   els.toggleApiKeyBtn?.addEventListener("click", toggleApiKeyVisibility);
   els.clearLocalDataBtn?.addEventListener("click", () => runSafe(clearLocalData));
   els.copyImagePromptBtn?.addEventListener("click", () => runSafe(copyDraftImagePrompt));
+  els.copyAnalysisBtn?.addEventListener("click", () => runSafe(copyAnalysisText));
+  els.retryAttachBtn?.addEventListener("click", () => runSafe(retryAttachImages));
+  els.copyDraftRecoverBtn?.addEventListener("click", () => runSafe(copyOutput));
+  els.draftHistoryFilter?.addEventListener("input", () => {
+    draftHistoryFilterText = els.draftHistoryFilter.value;
+    runSafe(renderDraftHistory);
+  });
+  els.resetChecklistBtn?.addEventListener("click", () => runSafe(resetChecklist));
+  els.saveVoicePresetBtn?.addEventListener("click", () => runSafe(saveCurrentVoicePreset));
+  els.deleteVoicePresetBtn?.addEventListener("click", () => runSafe(deleteCurrentVoicePreset));
   els.commandOverlay?.addEventListener("keydown", (event) => trapDialogFocus(els.commandOverlay, event));
   els.exportWatchBtn?.addEventListener("click", () => runSafe(exportWatchLog));
   els.surfaceGrid?.addEventListener("click", (event) => {
@@ -831,6 +854,7 @@ function markAdvancedControls() {
   ];
   document.querySelectorAll(selectors.join(",")).forEach((node) => node.classList.add("is-advanced"));
   document.getElementById("voicePreset")?.closest(".field")?.classList.add("is-advanced");
+  document.querySelector('[aria-label="口吻预设操作"]')?.classList.add("is-advanced");
   document.getElementById("pipelineBtn")?.classList.add("is-advanced");
 }
 
@@ -1081,7 +1105,7 @@ function applyTheme(mode) {
 }
 
 function showVersion() {
-  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.18.0";
+  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.19.0";
   if (els.appVersion) els.appVersion.textContent = `v${version}`;
 }
 
@@ -1126,6 +1150,7 @@ function bindConfirmDialog() {
 }
 
 function confirmAction(title, body) {
+  lastDialogTrigger = document.activeElement;
   els.confirmTitle.textContent = title;
   els.confirmBody.textContent = body;
   els.confirmOverlay.hidden = false;
@@ -1137,6 +1162,7 @@ function confirmAction(title, body) {
 
 function finishConfirm(ok) {
   els.confirmOverlay.hidden = true;
+  lastDialogTrigger?.focus?.();
   const resolve = confirmResolver;
   confirmResolver = null;
   resolve?.(ok);
@@ -1169,8 +1195,10 @@ function fillSettingsProviders() {
 }
 
 async function openSettingsDialog() {
+  lastDialogTrigger = document.activeElement;
   els.settingsOverlay.hidden = false;
   setSettingsStatus("保存后即可在侧栏生成草稿。");
+  runSafe(showGrantedOrigins);
   if (previewMode) {
     applySettingsForm({
       provider: "minimax",
@@ -1193,12 +1221,15 @@ async function openSettingsDialog() {
 
 function closeSettingsDialog() {
   els.settingsOverlay.hidden = true;
+  lastDialogTrigger?.focus?.();
 }
 
 function applySettingsForm(settings) {
   els.settingsProvider.value = settings.provider || "openai";
   els.settingsBaseUrl.value = settings.baseUrl || "";
-  els.settingsApiKey.value = settings.apiKey || "";
+  storedApiKey = settings.apiKey || "";
+  els.settingsApiKey.value = maskApiKey(storedApiKey);
+  els.settingsApiKey.dataset.masked = storedApiKey ? "1" : "0";
   els.settingsModel.value = settings.model || "";
   els.settingsTemperature.value = settings.temperature ?? 0.7;
   if (els.settingsPostLimit) els.settingsPostLimit.value = String(settings.postLimit || 280);
@@ -1217,7 +1248,7 @@ function readSettingsForm() {
   return {
     provider: els.settingsProvider.value,
     baseUrl: els.settingsBaseUrl.value.trim(),
-    apiKey: els.settingsApiKey.value.trim(),
+    apiKey: readApiKeyField(),
     model: els.settingsModel.value.trim(),
     temperature: Number(els.settingsTemperature.value) || 0.7,
     imageModel: els.settingsImageModel?.value.trim() || "",
@@ -1325,6 +1356,7 @@ async function refreshSettings() {
   els.tone.value = settings.tone || "builder";
   postLimit = Number(settings.postLimit) === 25000 ? 25000 : 280;
   if (typeof settings.instruction === "string") els.instruction.value = settings.instruction;
+  fillVoicePresetSelect(settings.voicePresets || []);
   if (!settings.baseUrl || !settings.model) {
     setStatus("未配置模型", "bad");
     if (els.setupBanner) els.setupBanner.hidden = false;
@@ -1373,6 +1405,11 @@ async function refreshContext(options = {}) {
     const result = normalizePageContext(response.result || {});
     if ((result.pageKind === "status" || result.pageKind === "article" || (result.sourceKind && result.sourceKind !== "x")) && !result.tweetText) {
       sourceTabId = tab.id;
+      if (lastSuccessfulContext && pageBodyText(lastSuccessfulContext)) {
+        applyContext({ ...lastSuccessfulContext, readError: `${result.readError || "当前页正文还没读到。"} 仍显示上次成功读取的正文，内容可能已过期。` });
+        setHint("刷新没有读到新正文，已保留上次成功内容。", true);
+        return;
+      }
       applyContext(result);
       setHint(result.readError || "当前页正文还没读到。请等页面加载完，再点刷新。", true);
       return;
@@ -1380,6 +1417,7 @@ async function refreshContext(options = {}) {
     sourceTabId = tab.id;
     if (result.pageKind === "status" || result.pageKind === "article" || result.sourceKind === "x") postTabId = tab.id;
     applyContext(result);
+    lastSuccessfulContext = currentContext;
     els.contextBody.classList.add("expanded");
     setQuickStep(2);
     runSafe(() => markChecklist("read"));
@@ -1394,6 +1432,11 @@ async function refreshContext(options = {}) {
     updateBackToPost();
   } catch (error) {
     if (generation !== refreshGeneration || isContentLocked()) return;
+    if (lastSuccessfulContext && pageBodyText(lastSuccessfulContext)) {
+      applyContext({ ...lastSuccessfulContext, readError: `${friendlyPageError(error)} 仍显示上次成功读取的正文，内容可能已过期。` });
+      setHint("刷新失败，已保留上次成功读取的正文。", true);
+      return;
+    }
     applyContext({
       url: "",
       author: "",
@@ -1454,7 +1497,11 @@ async function ensurePageContent() {
 function syncPageActionState() {
   const ready = hasPageContent();
   document.body.dataset.pageReady = ready ? "1" : "0";
-  if (isContentLocked()) return;
+  if (isContentLocked()) {
+    if (els.copyBtn) els.copyBtn.disabled = !Boolean(els.output?.value.trim());
+    if (els.cancelGenerateBtn) els.cancelGenerateBtn.disabled = false;
+    return;
+  }
   PAGE_GATED_BUTTON_IDS.forEach((id) => {
     const button = document.getElementById(id);
     if (button) button.disabled = !ready;
@@ -1544,7 +1591,9 @@ function makeKeywordCacheKey(context = currentContext) {
 
 function renderContext(context) {
   const kind = PAGE_KIND_LABEL[context.pageKind] || "";
-  const bits = [context.author || context.handle, kind, !isXSource(context) ? context.pageTitle : ""].filter(Boolean);
+  const selectionNote = String(context.selection || "").trim() ? "来自选区" : "";
+  const staleNote = /过期/.test(context.readError || "") ? "正文可能已过期" : "";
+  const bits = [context.author || context.handle, kind, selectionNote, staleNote, !isXSource(context) ? context.pageTitle : ""].filter(Boolean);
   els.contextMeta.textContent = bits.join(" · ") || "已读取当前页";
   els.contextMeta.title = context.tweetUrl || context.url || "";
   const metrics = context.metrics || {};
@@ -1780,6 +1829,20 @@ function renderSearchResults(items) {
             updateCharCount();
             setHint("已把这条同类帖放进草稿，可改写或二次创作。");
           }),
+          makeButton("收入材料", "outlined", () =>
+            runSafe(async () => {
+              if (previewMode) return setHint("预览模式不会写入素材库。");
+              await send("SAVE_LIBRARY_ITEM", {
+                text: item.text,
+                url: item.url || "",
+                author: item.author || "",
+                source: "同类帖",
+                tag: "similar",
+              });
+              await renderLibrary();
+              setHint("已把这条同类帖收入素材库。");
+            })
+          ),
         ])
       );
       return article;
@@ -1853,6 +1916,10 @@ async function generate(action) {
       if (!els.searchInput.value) syncSearchInputFromSelection();
       if (document.body.dataset.view !== "similar") switchTab("similar");
     } else if (action === "reply") {
+      const drafts = parseReplyDrafts(result.text);
+      if (drafts.length < 3 || drafts.some((draft) => !/补充事实|提问|经验/.test(draft.label))) {
+        setHint("评论草稿标签不完整，建议再生成一次。", true);
+      }
       renderReplyDrafts(result.text);
     } else if (["analyze", "risk", "check", "digest", "faq", "dissent", "facts"].includes(action)) {
       if (els.analysisPane) {
@@ -1860,6 +1927,7 @@ async function generate(action) {
         els.analysisPane.textContent = draftText;
       }
       if (els.analysisToDraftBtn) els.analysisToDraftBtn.hidden = false;
+      if (els.copyAnalysisBtn) els.copyAnalysisBtn.hidden = false;
       syncButtonGroups();
     } else if (action === "variants" || action === "hook" || action === "headlines") {
       renderVariantChips(draftText);
@@ -1927,7 +1995,11 @@ async function generate(action) {
   } catch (error) {
     els.modelMeta.textContent = "";
     if (action === "keywords") renderKeywords(aiKeywords);
-    setHint(error.message || String(error), true);
+    if (els.output.value.trim() && /停止生成/.test(error.message || "")) {
+      setHint("已停止生成。已写出的部分草稿还在。", true);
+    } else {
+      setHint(error.message || String(error), true);
+    }
   } finally {
     generationAbort = null;
     endGenerationLock();
@@ -1983,6 +2055,7 @@ function applyPreviewGenerate(action) {
       els.analysisPane.textContent = samples[action] || "";
     }
     if (els.analysisToDraftBtn) els.analysisToDraftBtn.hidden = false;
+    if (els.copyAnalysisBtn) els.copyAnalysisBtn.hidden = false;
     syncButtonGroups();
   } else {
     els.output.value = samples[action] || samples.rewrite;
@@ -2283,6 +2356,7 @@ async function fillComposer(mode, options = {}) {
   }
   const fillText = plan.text;
   const images = mode === "reply" ? [] : await draftImagesForPublish();
+  const targetLabel = mode === "reply" ? "当前帖回复框" : "X 发帖弹窗";
   if (mode === "post" && plan.parts.length < 2 && xWeightedLength(fillText) > postLimit) {
     const proceed = await confirmAction("草稿超过当前额度", `当前加权 ${xWeightedLength(fillText)} / ${postLimit}。建议先拆成线程。仍要填入当前全文？`);
     if (!proceed) {
@@ -2293,10 +2367,10 @@ async function fillComposer(mode, options = {}) {
   const ok = await confirmAction(
     mode === "reply" ? "确认写入回复框？" : "确认写入发帖弹窗？",
     previewMode
-      ? "预览模式不会真的写入 X，只演示确认步骤。"
+      ? `预览模式不会真的写入 X，只演示确认步骤。目标：${targetLabel}。`
       : images.length
-        ? `${text}\n\n将同时把 ${images.length} 张配图插入发帖框。`
-        : text
+        ? `将写入${targetLabel}。\n\n${text}\n\n将同时把 ${images.length} 张配图插入发帖框。`
+        : `将写入${targetLabel}。\n\n${text}`
   );
   if (!ok) {
     setHint("已取消填入。");
@@ -2349,8 +2423,9 @@ async function fillComposer(mode, options = {}) {
               ? `${step}${threadNote}${response.result?.mediaReason || "文字已写入发帖弹窗，但配图没有插入。"}${altNote}`
               : `${step}${threadNote}已写入发帖弹窗，请你再确认是否发送。`
         : `${step}${response.result?.reason || "填入失败"}。可点「复制」后手动粘贴。`,
-      !response.result?.filled
+      !response.result?.filled || (images.length && !response.result?.attached)
     );
+    showFillRecover(Boolean(response.result?.filled && images.length && !response.result?.attached) || !response.result?.filled);
   } catch (error) {
     setHint(`${error.message || "当前页无法填入"}。可点「复制」后手动粘贴。`, true);
   }
@@ -2363,6 +2438,10 @@ async function sendDraft(mode) {
   const plan = mode === "post" ? threadFillPlan(text, threadFillIndex) : { text, parts: [], label: "", done: true };
   const sendText = plan.text || text;
   const label = mode === "reply" ? "评论" : "帖子";
+  if (mode === "post" && plan.parts.length < 2 && xWeightedLength(sendText) > postLimit) {
+    setHint(`当前加权 ${xWeightedLength(sendText)} / ${postLimit}，超过额度。请先拆成线程再发送。`, true);
+    return;
+  }
   if (previewMode) {
     const ok = await confirmAction(`确认发送这条${label}？`, "预览模式不会真的发到 X，只演示确认步骤。");
     setHint(ok ? `预览模式不会发送${label}。` : "已取消发送。");
@@ -2398,7 +2477,9 @@ async function sendDraft(mode) {
         : "";
       if (els.fillNextThreadBtn) els.fillNextThreadBtn.hidden = !(plan.parts.length >= 2 && !plan.done);
       syncButtonGroups();
-      setHint([`已提交${label}。请在 X 页面确认是否发出。`, threadNote, altNote, sourceNote].filter(Boolean).join(" "));
+      const verifyNote = response.result?.verified === false ? "输入框里还留着原文，请到 X 页面确认是否发出。" : "请在 X 页面确认是否发出。";
+      const nextNote = plan.parts.length >= 2 && !plan.done ? "确认发出后可点「填下一条」。" : "";
+      setHint([`已提交${label}。${verifyNote}`, threadNote, nextNote, altNote, sourceNote].filter(Boolean).join(" "));
     } else {
       setHint(response.result?.reason || "已填入，但还没有发出。", true);
     }
@@ -2432,7 +2513,7 @@ async function markLibraryPublished(url) {
   const items = await send("GET_LIBRARY");
   const hit = items.find((item) => item.url === url);
   if (!hit) return;
-  await send("UPDATE_LIBRARY_ITEM", { id: hit.id, patch: { status: "已发布" } });
+  await send("UPDATE_LIBRARY_ITEM", { id: hit.id, patch: { status: "已发布", publishedUrl: url } });
 }
 
 async function saveOutput() {
@@ -2442,7 +2523,7 @@ async function saveOutput() {
     setHint("预览模式不会写入素材库。");
     return;
   }
-  await send("SAVE_LIBRARY_ITEM", {
+  const saved = await send("SAVE_LIBRARY_ITEM", {
     text,
     url: currentContext?.url || "",
     author: currentContext?.author || "",
@@ -2451,7 +2532,7 @@ async function saveOutput() {
   });
   await renderLibrary();
   runSafe(() => markChecklist("save"));
-  setHint("已收入素材库。");
+  setHint(saved?.trimmed ? "已收入素材库。素材已达 200 条上限，最旧记录已被裁掉，建议先导出。" : "已收入素材库。");
 }
 
 async function renderLibrary() {
@@ -2464,6 +2545,15 @@ async function renderLibrary() {
   if (!items.length) {
     els.library.replaceChildren(metaText("素材库还是空的。可以收入当前材料，或在生成草稿后点「入库」。"));
     return;
+  }
+  if (items.length >= 180) setHint(`素材库已有 ${items.length} 条，接近 200 条上限，建议先导出。`);
+  if (!previewMode) {
+    runSafe(async () => {
+      const usage = await send("GET_STORAGE_USAGE");
+      if (usage?.quota && usage.bytes / usage.quota > 0.8) {
+        setHint("本机存储已超过八成，建议先导出备份再清理。", true);
+      }
+    });
   }
   if (!visible.length) {
     els.library.replaceChildren(metaText("没有符合筛选条件的素材。"));
@@ -2707,6 +2797,13 @@ async function generateDraftImage(draft, options = {}) {
     renderDraftImages(null);
     setHint("当前设置为不生成配图。");
     return;
+  }
+  if (!previewMode) {
+    const settings = await send("GET_SETTINGS");
+    if (!String(settings.imageModel || "").trim() && !/dall-e|gpt-image|image|minimax/i.test(`${settings.model} ${settings.baseUrl}`)) {
+      setHint("已选择配图，但还没有填写生图模型。请先到设置里补上。", true);
+      return;
+    }
   }
   if (previewMode) {
     renderDraftImages(previewDraftImages(text));
@@ -2996,6 +3093,10 @@ async function copyDraftImagePrompt() {
 function toggleApiKeyVisibility() {
   if (!els.settingsApiKey || !els.toggleApiKeyBtn) return;
   const hidden = els.settingsApiKey.type === "password";
+  if (hidden && els.settingsApiKey.dataset.masked === "1") {
+    els.settingsApiKey.value = storedApiKey;
+    els.settingsApiKey.dataset.masked = "0";
+  }
   els.settingsApiKey.type = hidden ? "text" : "password";
   els.toggleApiKeyBtn.textContent = hidden ? "隐藏" : "显示";
   els.toggleApiKeyBtn.setAttribute("aria-pressed", hidden ? "true" : "false");
@@ -3210,6 +3311,9 @@ async function sendToTab(tabId, message) {
     });
     response = await chrome.tabs.sendMessage(tabId, message);
   }
+  if (message?.type === "GET_PAGE_CONTEXT" && response?.result?.rev && response.result.rev !== expectedRev) {
+    setHint("页面脚本版本落后，请刷新当前页后再试。", true);
+  }
   return response;
 }
 
@@ -3242,6 +3346,12 @@ function updateCharCount() {
   const weighted = xWeightedLength(text);
   document.body.dataset.thread = isThread ? "1" : "0";
   if (els.fillNextThreadBtn) els.fillNextThreadBtn.hidden = !isThread;
+  if (els.threadProgress) {
+    els.threadProgress.hidden = !isThread;
+    els.threadProgress.textContent = isThread
+      ? `线程进度：第 ${Math.min(threadFillIndex + 1, plan.parts.length)} / ${plan.parts.length} 条，还剩 ${Math.max(0, plan.parts.length - threadFillIndex - 1)} 条。`
+      : "";
+  }
   syncButtonGroups();
   if (els.charCount) {
     els.charCount.hidden = false;
@@ -3601,15 +3711,21 @@ function renderInsight(lines, fixes = []) {
 async function renderDraftHistory() {
   if (!els.draftHistory) return;
   const items = previewMode ? [] : await send("GET_DRAFT_HISTORY");
+  const needle = draftHistoryFilterText.trim().toLowerCase();
+  const visible = items.filter((item) => `${item.action || ""} ${item.text || ""} ${item.url || ""}`.toLowerCase().includes(needle));
   if (!items.length) {
-    els.draftHistory.replaceChildren(metaText("还没有草稿历史。"));
+    els.draftHistory.replaceChildren(metaText("还没有草稿历史。生成或发布后会出现在这里。"));
+    return;
+  }
+  if (!visible.length) {
+    els.draftHistory.replaceChildren(metaText("没有符合检索条件的草稿历史。"));
     return;
   }
   els.draftHistory.replaceChildren(
-    ...items.slice(0, 8).map((item) => {
+    ...visible.slice(0, 30).map((item) => {
       const article = document.createElement("article");
       article.append(
-        textEl("p", item.action || "草稿", "who"),
+        textEl("p", [item.action || "草稿", item.url || ""].filter(Boolean).join(" · "), "who"),
         textEl("p", item.text),
         actionRow([
           makeButton("放进草稿", "tonal", () => {
@@ -3628,17 +3744,18 @@ async function renderDraftHistory() {
 async function renderChecklist() {
   if (!els.checklist) return;
   const stored = previewMode ? {} : await send("GET_CHECKLIST");
+  const scoped = checklistScopeState(stored);
   els.checklist.replaceChildren(
     ...CHECKLIST_ITEMS.map(([id, label]) => {
       const row = document.createElement("label");
       row.className = "checklist-item";
       const box = document.createElement("input");
       box.type = "checkbox";
-      box.checked = Boolean(stored[id]);
+      box.checked = Boolean(scoped[id]);
       box.addEventListener("change", () =>
         runSafe(async () => {
           if (previewMode) return;
-          await send("SAVE_CHECKLIST", { ...stored, [id]: box.checked });
+          await send("SAVE_CHECKLIST", writeChecklistScope(stored, { ...scoped, [id]: box.checked }));
         })
       );
       row.append(box, document.createTextNode(label));
@@ -4085,7 +4202,18 @@ async function showHookLibrary() {
 }
 
 function showGoldenWindow() {
-  renderInsight(goldenWindowNotes(currentContext || {}));
+  if (localStorage.getItem("xops.hideGolden") === "1") {
+    setHint("黄金窗口提醒已关闭。可在命令面板再次打开后重新启用。");
+    return;
+  }
+  renderInsight([...goldenWindowNotes(currentContext || {}), "如需关闭此提醒，可点下方按钮。"]);
+  const card = document.createElement("article");
+  card.className = "ops-card";
+  card.append(makeButton("关闭黄金窗口提醒", "outlined", () => {
+    localStorage.setItem("xops.hideGolden", "1");
+    setHint("已关闭黄金窗口提醒。");
+  }));
+  els.opsInsight?.append(card);
   switchTab("ops");
 }
 
@@ -4098,7 +4226,8 @@ async function showPostingInterval() {
 async function markChecklist(id) {
   if (previewMode) return;
   const stored = await send("GET_CHECKLIST");
-  await send("SAVE_CHECKLIST", { ...stored, [id]: true });
+  const scoped = checklistScopeState(stored);
+  await send("SAVE_CHECKLIST", writeChecklistScope(stored, { ...scoped, [id]: true }));
   await renderChecklist();
 }
 
@@ -4177,9 +4306,17 @@ function skipProofImages() {
 }
 
 function applyVoicePreset() {
-  if (els.voicePreset?.value === "tech-zh") {
+  const value = els.voicePreset?.value || "";
+  if (value === "tech-zh") {
     els.tone.value = "builder";
     els.instruction.value = "面向中文科技读者，少营销，保留术语，来源可核对。";
+    runSafe(persistWritingPrefs);
+    return;
+  }
+  const custom = [...(els.voicePreset?.options || [])].find((option) => option.value === value);
+  if (custom?.dataset.instruction) {
+    els.instruction.value = custom.dataset.instruction;
+    if (custom.dataset.tone) els.tone.value = custom.dataset.tone;
     runSafe(persistWritingPrefs);
   }
 }
@@ -4203,7 +4340,7 @@ async function compressImageSrc(src, spec) {
 
 async function exportFullBackup() {
   const payload = previewMode ? {} : await send("EXPORT_BACKUP");
-  payload.version = globalThis.chrome?.runtime?.getManifest?.().version || "0.18.0";
+  payload.version = globalThis.chrome?.runtime?.getManifest?.().version || "0.19.0";
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -4221,25 +4358,27 @@ async function importFullBackup() {
   if (raw.length > 8_000_000) throw new Error("备份文件过大，已停止导入。");
   const payload = JSON.parse(raw);
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("备份文件格式不对。");
-  const ok = await confirmAction("确认导入这份备份？", `${backupSummary(payload)}\n导入会覆盖本机素材、收藏和草稿。API Key 不会被改掉。`);
+  const exportedAt = payload.exportedAt ? `导出时间 ${payload.exportedAt}` : "没有导出时间";
+  const ok = await confirmAction("确认导入这份备份？", `${backupSummary(payload)}\n${exportedAt}\n导入会覆盖本机素材、收藏和草稿。API Key 不会被改掉。`);
   if (!ok) {
     els.importBackupFile.value = "";
     setHint("已取消导入备份。");
     return;
   }
-  await send("IMPORT_BACKUP", payload);
+  const result = await send("IMPORT_BACKUP", payload);
   els.importBackupFile.value = "";
   await renderLibrary();
   await renderBookmarks();
-  setHint("已导入备份。API Key 仍使用本机现有设置。");
+  setHint(`已导入备份：素材 ${result?.library || 0} 条，收藏 ${result?.bookmarks || 0} 条，草稿 ${result?.drafts || 0} 条。API Key 仍使用本机现有设置。`);
 }
 
 async function showWeeklyRecap() {
   const drafts = previewMode ? [] : await send("GET_DRAFT_HISTORY");
   const log = previewMode ? [] : await send("GET_OPS_LOG");
   const published = drafts.filter((item) => item.action === "published").length;
+  const recreates = drafts.filter((item) => item.action === "recreate").length;
   renderInsight([
-    `本机草稿 ${drafts.length} 条，其中标记已提交 ${published} 条。`,
+    `本机草稿 ${drafts.length} 条，其中标记已提交 ${published} 条，二创或改写 ${recreates} 条。`,
     `最近操作 ${Math.min(log.length, 8)} 条：${log.slice(0, 8).map((item) => item.action).join("、") || "无"}`,
     "复盘只统计本机记录，不是 X 后台数据。",
   ]);
@@ -4272,6 +4411,7 @@ const COMMANDS = [
 
 function openCommandPalette() {
   if (!els.commandOverlay) return;
+  lastDialogTrigger = document.activeElement;
   els.commandOverlay.hidden = false;
   if (els.commandInput) els.commandInput.value = "";
   renderCommandList();
@@ -4280,18 +4420,145 @@ function openCommandPalette() {
 
 function closeCommandPalette() {
   if (els.commandOverlay) els.commandOverlay.hidden = true;
+  lastDialogTrigger?.focus?.();
 }
 
 function renderCommandList() {
   if (!els.commandList) return;
   const needle = String(els.commandInput?.value || "").trim().toLowerCase();
-  const items = COMMANDS.filter(([label]) => !needle || label.toLowerCase().includes(needle));
+  const shortcuts = {
+    刷新当前材料: "Ctrl/Cmd+R",
+    "改写成 X": "Ctrl/Cmd+G",
+    搜索同类帖: "Ctrl/Cmd+Enter",
+    复制草稿: "Ctrl/Cmd+C",
+  };
+  const items = COMMANDS.filter(([label]) => !needle || label.toLowerCase().includes(needle) || (shortcuts[label] || "").toLowerCase().includes(needle));
   els.commandList.replaceChildren(
     ...items.map(([label, run]) =>
-      makeButton(label, "tonal", () => {
+      makeButton(shortcuts[label] ? `${label} · ${shortcuts[label]}` : label, "tonal", () => {
         closeCommandPalette();
         run();
       })
     )
   );
+}
+
+function maskApiKey(key) {
+  const value = String(key || "");
+  if (!value) return "";
+  if (value.length <= 4) return "••••";
+  return `${"•".repeat(Math.min(12, value.length - 4))}${value.slice(-4)}`;
+}
+
+function readApiKeyField() {
+  const typed = els.settingsApiKey?.value.trim() || "";
+  if (els.settingsApiKey?.dataset.masked === "1") return storedApiKey;
+  return typed;
+}
+
+function showFillRecover(show) {
+  if (els.retryAttachBtn) els.retryAttachBtn.hidden = !show;
+  if (els.copyDraftRecoverBtn) els.copyDraftRecoverBtn.hidden = !show;
+  if (els.fillRecoverGroup) els.fillRecoverGroup.hidden = !show;
+  syncButtonGroups();
+}
+
+async function copyAnalysisText() {
+  const text = els.analysisPane?.textContent.trim() || "";
+  if (!text) return setHint("还没有可复制的分析。", true);
+  await navigator.clipboard.writeText(text);
+  setHint("已复制分析。");
+}
+
+async function retryAttachImages() {
+  if (previewMode) return setHint("预览模式不会插入配图。");
+  const images = await draftImagesForPublish();
+  if (!images.length) return setHint("还没有可插入的配图。", true);
+  const tab = await ensurePublishTab();
+  await focusTab(tab.id);
+  const response = await sendComposerPayload(tab.id, {
+    type: "ATTACH_IMAGES",
+    payload: { mode: "post", images, alt: draftImageState?.alt || "" },
+  });
+  if (!response?.ok) throw new Error(response?.error || "重试插入配图失败");
+  if (response.result?.attached) {
+    showFillRecover(false);
+    setHint(`已重新插入 ${response.result.attached} 张配图。`);
+  } else {
+    setHint(response.result?.reason || "配图仍未插入，请在发帖框里手动添加。", true);
+  }
+}
+
+function checklistScopeKey() {
+  return currentContext?.tweetUrl || currentContext?.url || "global";
+}
+
+function checklistScopeState(stored = {}) {
+  const key = checklistScopeKey();
+  if (stored[key] && typeof stored[key] === "object") return stored[key];
+  if (stored.read || stored.draft || stored.search) return stored;
+  return {};
+}
+
+function writeChecklistScope(stored = {}, scoped = {}) {
+  return { ...stored, [checklistScopeKey()]: scoped };
+}
+
+async function resetChecklist() {
+  if (previewMode) return;
+  const stored = await send("GET_CHECKLIST");
+  await send("SAVE_CHECKLIST", writeChecklistScope(stored, {}));
+  await renderChecklist();
+  setHint("已清空当前材料的今日清单勾选。");
+}
+
+function fillVoicePresetSelect(presets = []) {
+  if (!els.voicePreset) return;
+  const current = els.voicePreset.value;
+  els.voicePreset.replaceChildren(
+    new Option("当前补充要求", ""),
+    new Option("中文科技号", "tech-zh"),
+    ...presets.map((item) => {
+      const option = new Option(item.name, item.id);
+      option.dataset.instruction = item.instruction || "";
+      option.dataset.tone = item.tone || "";
+      return option;
+    })
+  );
+  els.voicePreset.value = [...els.voicePreset.options].some((option) => option.value === current) ? current : "";
+}
+
+async function saveCurrentVoicePreset() {
+  const name = prompt("给这个口吻起个名字", "我的口吻");
+  if (!name) return;
+  const settings = previewMode ? { voicePresets: [] } : await send("GET_SETTINGS");
+  const presets = Array.isArray(settings.voicePresets) ? settings.voicePresets : [];
+  const next = [
+    {
+      id: `custom-${Date.now()}`,
+      name: name.trim(),
+      instruction: els.instruction.value.trim(),
+      tone: els.tone.value,
+    },
+    ...presets,
+  ].slice(0, 12);
+  if (!previewMode) await send("SAVE_SETTINGS", { voicePresets: next });
+  fillVoicePresetSelect(next);
+  setHint("已保存当前口吻预设。");
+}
+
+async function deleteCurrentVoicePreset() {
+  const id = els.voicePreset?.value || "";
+  if (!id || id === "tech-zh") return setHint("请先选择一个自建口吻预设。", true);
+  const settings = previewMode ? { voicePresets: [] } : await send("GET_SETTINGS");
+  const next = (settings.voicePresets || []).filter((item) => item.id !== id);
+  if (!previewMode) await send("SAVE_SETTINGS", { voicePresets: next });
+  fillVoicePresetSelect(next);
+  setHint("已删除当前口吻预设。");
+}
+
+async function showGrantedOrigins() {
+  if (!els.grantedOrigins || previewMode) return;
+  const origins = await send("LIST_GRANTED_ORIGINS");
+  els.grantedOrigins.textContent = origins?.length ? `已授权接口：${origins.join("、")}` : "还没有额外授权模型接口域名。";
 }

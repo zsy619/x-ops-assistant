@@ -118,6 +118,10 @@
           <option value="tech-zh">中文科技号</option>
         </select>
       </label>
+      <div class="btn-group connected" role="group" aria-label="口吻预设操作">
+        <button id="saveVoicePresetBtn" class="outlined" type="button">保存当前口吻</button>
+        <button id="deleteVoicePresetBtn" class="outlined" type="button">删除当前预设</button>
+      </div>
       <div class="prefs-row">
         <label class="inline">
           <span>语言</span>
@@ -220,7 +224,7 @@
         <div id="replyList" class="list"></div>
         <button id="genReplyBtn" class="primary-block" type="button">AI 生成评论</button>
         <p class="group-label drafts-label">评论草稿</p>
-        <div id="replyDrafts" class="chips"></div>
+        <div id="replyDrafts" class="chips btn-group standard" role="group" aria-label="评论草稿"></div>
       </section>
 
       <section class="pane" id="pane-similar" data-pane="similar" role="tabpanel">
@@ -241,7 +245,7 @@
           <button type="button" data-search-tab="top">热门</button>
         </div>
         <p id="searchComposeHint" class="meta">同时包含要求全部命中，任一包含会扩大结果。</p>
-        <div class="search-row search-primary">
+        <div class="search-row search-primary" role="group" aria-label="搜索同类帖">
           <label class="field grow">
             <span>搜索词</span>
             <input id="searchInput" type="search" placeholder="多选标签，或手动输入组合词" />
@@ -503,9 +507,14 @@
         <div class="section-head library-head">
           <h2>草稿历史</h2>
         </div>
+        <label class="field">
+          <span>检索草稿历史</span>
+          <input id="draftHistoryFilter" type="search" placeholder="正文、动作或来源" />
+        </label>
         <div id="draftHistory" class="list"></div>
         <div class="section-head library-head">
           <h2>今日清单</h2>
+          <button id="resetChecklistBtn" class="text-btn" type="button">清空勾选</button>
         </div>
         <div id="checklist" class="list"></div>
         <div class="section-head library-head">
@@ -601,11 +610,17 @@
         <p class="group-label">桌面折叠前</p>
         <pre id="foldDesktop" class="fold-block"></pre>
       </details>
+      <p id="threadProgress" class="meta" hidden></p>
       <p id="firstReplyMeta" class="meta" hidden></p>
       <div id="variantChips" class="chips" hidden></div>
       <pre id="analysisPane" class="analysis-pane" hidden></pre>
       <div class="btn-group connected" id="analysisActionGroup" role="group" aria-label="分析操作">
+        <button id="copyAnalysisBtn" class="outlined" type="button" hidden>复制分析</button>
         <button id="analysisToDraftBtn" class="outlined" type="button" hidden>把分析写成草稿</button>
+      </div>
+      <div class="btn-group connected" id="fillRecoverGroup" role="group" aria-label="填入失败后的下一步" hidden>
+        <button id="retryAttachBtn" class="outlined" type="button" hidden>重试插入配图</button>
+        <button id="copyDraftRecoverBtn" class="outlined" type="button" hidden>复制草稿</button>
       </div>
       </div>
       <div class="composer-actions">
@@ -715,7 +730,8 @@
           <button id="settingsSaveBtn" type="button">保存</button>
         </div>
         <p id="settingsStatus" class="meta">保存后即可在侧栏生成草稿。</p>
-        <p id="appVersion" class="meta">v0.18.0</p>
+        <p id="grantedOrigins" class="meta"></p>
+        <p id="appVersion" class="meta">v0.19.0</p>
         <p class="meta">不做：自动连发、批量互动、伪造截图证据。</p>
       </section>
     </div>

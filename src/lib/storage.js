@@ -235,8 +235,23 @@ export async function importBackup(payload = {}) {
   if (Array.isArray(payload.drafts)) await chrome.storage.local.set({ [DRAFTS_KEY]: payload.drafts.slice(0, 30) });
   if (Array.isArray(payload.searches)) await chrome.storage.local.set({ [SEARCHES_KEY]: payload.searches.slice(0, 20) });
   if (Array.isArray(payload.log)) await chrome.storage.local.set({ [LOG_KEY]: payload.log.slice(0, 80) });
+  if (payload.searches != null && !Array.isArray(payload.searches)) throw new Error("备份里的搜索格式不对。");
+  if (payload.log != null && !Array.isArray(payload.log)) throw new Error("备份里的记录格式不对。");
+  if (payload.watch != null && (typeof payload.watch !== "object" || Array.isArray(payload.watch))) throw new Error("备份里的观察格式不对。");
+  if (payload.checklist != null && (typeof payload.checklist !== "object" || Array.isArray(payload.checklist))) throw new Error("备份里的清单格式不对。");
   if (payload.watch && typeof payload.watch === "object" && !Array.isArray(payload.watch)) await chrome.storage.local.set({ [WATCH_KEY]: payload.watch });
-  return true;
+  if (payload.checklist && typeof payload.checklist === "object" && !Array.isArray(payload.checklist)) await chrome.storage.local.set({ [CHECKLIST_KEY]: payload.checklist });
+  return {
+    library: Array.isArray(payload.library) ? Math.min(payload.library.length, 200) : 0,
+    bookmarks: Array.isArray(payload.bookmarks) ? Math.min(payload.bookmarks.length, 200) : 0,
+    drafts: Array.isArray(payload.drafts) ? Math.min(payload.drafts.length, 30) : 0,
+  };
+}
+
+export async function storageUsage() {
+  if (!chrome.storage.local.getBytesInUse) return { bytes: 0, quota: 0 };
+  const bytes = await chrome.storage.local.getBytesInUse(null);
+  return { bytes, quota: chrome.storage.local.QUOTA_BYTES || 10485760 };
 }
 
 export async function clearLocalData() {
@@ -252,6 +267,7 @@ function redactLogDetail(detail) {
   return String(detail || "")
     .replace(/sk-[A-Za-z0-9_-]+/g, "[key]")
     .replace(/Bearer\s+\S+/gi, "Bearer [key]")
+    .replace(/(api[_-]?key|token|secret)\s*[:=]\s*\S+/gi, "$1=[key]")
     .slice(0, 180);
 }
 

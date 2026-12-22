@@ -113,7 +113,7 @@ assert(content.includes("readTweetText"), "content script joins every visible po
 assert(content.includes("readViews"), "content script reads views from the status timestamp row");
 assert(content.includes('data-article-part="body"'), "content script reads current X articles");
 assert(content.includes("collectContextWhenReady"), "refresh waits for post or article text");
-assert(content.includes('CONTENT_REV = "0.18.0"'), "content script reports the reader revision");
+assert(content.includes('CONTENT_REV = "0.19.0"'), "content script reports the reader revision");
 const sourceReader = readFileSync(new URL("../src/content/source-reader.js", import.meta.url), "utf8");
 assert(sourceReader.includes("#js_content"), "source reader reads WeChat article bodies");
 assert(sourceReader.includes("github-file") && sourceReader.includes("/raw/"), "source reader reads GitHub files");
@@ -122,7 +122,7 @@ assert(sourceReader.includes("readZhihuPage") && sourceReader.includes("readGene
 assert(sourceReader.includes("readVideoPage") && sourceReader.includes("没有读到字幕"), "video sources only use visible title, description, and captions");
 assert(sourceReader.includes("joinedText"), "video captions join every visible subtitle segment");
 assert(sourceReader.includes('meta[name="${property}"]'), "source reader reads both Open Graph and name metadata");
-assert(sourceReader.includes('CONTENT_REV = "0.18.0"'), "source reader reports the reader revision");
+assert(sourceReader.includes('CONTENT_REV = "0.19.0"'), "source reader reports the reader revision");
 assert(sourceReader.includes("startTracking"), "source reader follows in-page navigation");
 assert(sourceReader.includes("emitGeneration"), "source reader ignores stale page reads after navigation");
 assert(sourceReader.includes("请打开一篇掘金文章后再刷新"), "source reader rejects Juejin homepages");
@@ -199,7 +199,7 @@ assert(sidepanelCss.includes("min-height: 0"), "side panel scroll region can shr
 assert(sidepanelCss.includes("::-webkit-scrollbar"), "side panel shows a visible scrollbar");
 assert(sidepanelCss.includes("overflow-y: scroll"), "side panel keeps the scrollbar visible");
 assert(sidepanelHtml.indexOf('class="scroll"') < sidepanelHtml.indexOf('class="context-strip"'), "current post sits inside the page scroll region");
-assert(manifest.version === "0.18.0", "manifest version matches the reader revision");
+assert(manifest.version === "0.19.0", "manifest version matches the reader revision");
 assert(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version === manifest.version, "package version matches the manifest");
 assert(sidepanelHtml.includes(`v${manifest.version}`), "settings dialog shows the current version");
 assert(sidepanel.includes(`"${manifest.version}"`), "side panel falls back to the current version");
@@ -472,7 +472,14 @@ assert(sidepanelHtml.includes('id="copyImagePromptBtn"'), "failed image generati
 assert(sidepanelHtml.includes('id="toggleApiKeyBtn"'), "settings can reveal the API key");
 assert(sidepanelHtml.includes('id="clearLocalDataBtn"'), "library can clear local records without removing the API key");
 assert(content.includes("confirm-overwrite"), "fill asks before overwriting unsent composer text");
-assert(backupSummary({ version: "0.18.0", library: [1] }).includes("版本 0.18.0"), "backup summary shows the export version");
+assert(backupSummary({ version: "0.19.0", library: [1] }).includes("版本 0.19.0"), "backup summary shows the export version");
+assert(sidepanelHtml.includes('id="copyAnalysisBtn"'), "analysis can be copied from the analysis pane");
+assert(sidepanelHtml.includes('id="retryAttachBtn"'), "failed image inserts can be retried");
+assert(sidepanelHtml.includes('id="threadProgress"'), "thread drafts show fill progress");
+assert(sidepanelHtml.includes('id="draftHistoryFilter"'), "draft history can be searched");
+assert(content.includes("ATTACH_IMAGES") && content.includes("VERIFY_COMPOSER"), "content script can retry images and verify submit");
+assert(sidepanel.includes("maskApiKey"), "settings mask the stored API key");
+assert(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts.test, "package exposes a test script");
 assert(llm.includes("include_usage"), "streamed completions request token usage");
 assert(outlineSourceText("a".repeat(2000)).includes("材料提纲"), "long source text is outlined before prompting");
 assert(hasPageContent({ tweetText: "正文" }), "normalized page context treats tweet text as readable");

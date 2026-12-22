@@ -29,6 +29,7 @@ import {
   exportBackup,
   importBackup,
   clearLocalData,
+  storageUsage,
 } from "../lib/storage.js";
 
 function enableSidePanelOnAction() {
@@ -58,6 +59,8 @@ const CONTENT_MESSAGE_TYPES = new Set([
   "UNREPOST_TWEET",
   "REPLY_TO_TWEET",
   "OPEN_QUOTE",
+  "ATTACH_IMAGES",
+  "VERIFY_COMPOSER",
   "PAGE_CONTEXT_UPDATED",
 ]);
 
@@ -77,6 +80,8 @@ async function handleMessage(message) {
   switch (message?.type) {
     case "GET_SETTINGS":
       return loadSettings();
+    case "LIST_GRANTED_ORIGINS":
+      return listGrantedOrigins();
     case "SAVE_SETTINGS":
       return saveSettings(message.payload || {});
     case "TEST_LLM":
@@ -139,6 +144,8 @@ async function handleMessage(message) {
       return importBackup(message.payload || {});
     case "CLEAR_LOCAL_DATA":
       return clearLocalData();
+    case "GET_STORAGE_USAGE":
+      return storageUsage();
     default:
       throw new Error("未知请求");
   }
@@ -184,6 +191,11 @@ async function searchX(payload) {
   const url = `https://x.com/search?q=${encodeURIComponent(query)}&src=typed_query${latest ? "&f=live" : "&f=top"}`;
   const tab = await chrome.tabs.create({ url, active: payload.active !== false });
   return { url, query, tabId: tab.id };
+}
+
+async function listGrantedOrigins() {
+  const current = await chrome.permissions.getAll();
+  return (current.origins || []).filter((origin) => !/x\.com|twitter\.com/.test(origin));
 }
 
 async function openUrl(payload) {

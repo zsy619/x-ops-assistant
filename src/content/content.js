@@ -3,7 +3,7 @@
   if (isSameLiveSession()) return;
   teardownPreviousSession();
 
-  const CONTENT_REV = "0.18.0";
+  const CONTENT_REV = "0.19.0";
   const CONTENT_MESSAGE_TYPES = new Set([
     "PING",
     "GET_PAGE_CONTEXT",
@@ -18,6 +18,8 @@
     "UNREPOST_TWEET",
     "REPLY_TO_TWEET",
     "OPEN_QUOTE",
+    "ATTACH_IMAGES",
+    "VERIFY_COMPOSER",
   ]);
   const TRACK_DEBOUNCE_MS = 400;
   let lastSignature = "";
@@ -818,7 +820,11 @@ async function writeComposerAlt(box, alt) {
   fillBox(field, text);
   const save = [...document.querySelectorAll("button")].find((button) => /^(Save|保存|Done|完成)$/.test((button.innerText || "").trim()));
   if (save instanceof HTMLElement) save.click();
-  return { wrote: true };
+  await sleep(150);
+  const written = field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement
+    ? String(field.value || "")
+    : String(field.innerText || "");
+  return { wrote: written.includes(text.slice(0, Math.min(12, text.length))) };
 }
 
 function composerRoot(box) {
@@ -1080,7 +1086,11 @@ async function submitComposer(text, mode = "post", images = [], alt = "") {
     return { ...filled, submitted: false, reason: "已填入输入框，但 X 还不允许发送。请按页面上的推文规则改完后手动发送。" };
   }
   button.click();
-  return { ...filled, submitted: true, mode };
+  await sleep(700);
+  const after = mode === "reply" ? findReplyComposer() : findPostComposer();
+  const remaining = after ? normalizeComposerText(editorText(after)) : "";
+  const verified = !after || !remaining || remaining !== normalizeComposerText(text);
+  return { ...filled, submitted: true, verified, mode };
 }
 
 function actionRoot() {
@@ -1239,6 +1249,10 @@ function scheduleTrack() {
 function startTracking() {
   trackingObserver = new MutationObserver(scheduleTrack);
   trackingObserver.observe(document.documentElement, { childList: true, subtree: true });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) trackingObserver?.disconnect();
+    else trackingObserver?.observe(document.documentElement, { childList: true, subtree: true });
+  });
   window.addEventListener("popstate", scheduleTrack);
   let lastHref = location.href;
   hrefTimer = setInterval(() => {
@@ -1317,6 +1331,21 @@ async function handleMessage(message) {
         const media = await attachComposerImages(box, await resolvePublishImages(message.payload?.images || []));
         return { opened: true, filled: Boolean(text), attached: media.attached || 0, mediaReason: media.reason || "" };
       });
+    case "ATTACH_IMAGES":
+      return withComposerLock(async () => {
+        const mode = message.payload?.mode || "post";
+        const box = mode === "reply" ? findReplyComposer() : findPostComposer();
+        if (!box) return { attached: 0, reason: "没有找到可插入配图的输入框。" };
+        const media = await attachComposerImages(box, await resolvePublishImages(message.payload?.images || []));
+        const altResult = await writeComposerAlt(box, message.payload?.alt || "");
+        return { attached: media.attached || 0, altWrote: Boolean(altResult.wrote), reason: media.reason || "" };
+      });
+    case "VERIFY_COMPOSER": {
+      const mode = message.payload?.mode || "post";
+      const box = mode === "reply" ? findReplyComposer() : findPostComposer();
+      const remaining = box ? normalizeComposerText(editorText(box)) : "";
+      return { open: Boolean(box), empty: !remaining, remaining };
+    }
     default:
       throw new Error("未知页面请求");
   }
