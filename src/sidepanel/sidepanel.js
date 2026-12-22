@@ -874,6 +874,7 @@ async function saveSimpleMode(enabled) {
 function applySimpleMode(enabled) {
   document.body.dataset.simple = enabled ? "1" : "0";
   if (els.simpleToggle) els.simpleToggle.textContent = enabled ? "全部功能" : "简洁模式";
+  syncButtonGroups();
 }
 
 function setQuickStep(step) {
@@ -1070,7 +1071,7 @@ function applyTheme(mode) {
 }
 
 function showVersion() {
-  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.16.2";
+  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.17.1";
   if (els.appVersion) els.appVersion.textContent = `v${version}`;
 }
 
@@ -1298,6 +1299,7 @@ function updateViewChrome(view) {
         ? "外部材料不能直接发评论。请先改写成 X 草稿。"
         : VIEW_HINTS[view] || VIEW_HINTS.post;
   }
+  syncButtonGroups();
   els.output.placeholder = view === "replies"
     ? "评论草稿会出现在这里。你可以改完再发送。"
     : "生成结果会出现在这里。你可以改完再发送。";
@@ -1459,6 +1461,23 @@ function syncPageActionState() {
       if (button) button.disabled = true;
     });
   }
+  syncButtonGroups();
+}
+
+function isButtonShown(button) {
+  if (!button || button.hidden) return false;
+  return getComputedStyle(button).display !== "none";
+}
+
+function syncButtonGroups() {
+  document.querySelectorAll(".btn-group.connected").forEach((group) => {
+    const buttons = [...group.querySelectorAll("button")].filter(isButtonShown);
+    group.hidden = buttons.length === 0;
+    buttons.forEach((button, index) => {
+      const edge = buttons.length === 1 ? "both" : index === 0 ? "start" : index === buttons.length - 1 ? "end" : "middle";
+      button.dataset.edge = edge;
+    });
+  });
 }
 
 function isXSource(context = currentContext) {
@@ -1519,6 +1538,7 @@ function renderContext(context) {
   els.bookmarkBtn.hidden = !isXSource(context);
   if (els.saveSourceBtn) els.saveSourceBtn.hidden = false;
   if (els.recreateBtn) els.recreateBtn.textContent = isXSource(context) ? "二创" : "改写成 X";
+  syncButtonGroups();
   const repliesTab = document.querySelector('#tabBar button[data-tab="replies"]');
   if (repliesTab) {
     repliesTab.disabled = !isXSource(context);
@@ -1832,9 +1852,11 @@ async function generate(action) {
         } else if (classifyImageIntent(draftText, generationContext).intent === "proof") {
           renderDraftImages(null);
           if (els.skipProofImageBtn) els.skipProofImageBtn.hidden = false;
+          syncButtonGroups();
           setHint("这条主张适合真实截图或数据图。已跳过生图，请改附真图。", true);
         } else {
           if (els.skipProofImageBtn) els.skipProofImageBtn.hidden = true;
+          syncButtonGroups();
           try {
             await generateDraftImage(draftText);
           } catch (error) {
@@ -2263,6 +2285,7 @@ async function fillComposer(mode, options = {}) {
     const altNote = images.length ? (response.result?.altWrote ? "替代文本已写入。" : "替代文本没有写上，请在发帖框里手动补。") : "";
     const threadNote = plan.label ? `线程 ${plan.label}。${plan.done ? "" : "确认发出后可点「填下一条」。"}` : "";
     if (els.fillNextThreadBtn) els.fillNextThreadBtn.hidden = !(plan.parts.length >= 2 && !plan.done);
+    syncButtonGroups();
     setHint(
       response.result?.filled
         ? mode === "reply"
@@ -2320,6 +2343,7 @@ async function sendDraft(mode) {
         ? `来源页还在：${sourceUrl}`
         : "";
       if (els.fillNextThreadBtn) els.fillNextThreadBtn.hidden = !(plan.parts.length >= 2 && !plan.done);
+      syncButtonGroups();
       setHint([`已提交${label}。请在 X 页面确认是否发出。`, threadNote, altNote, sourceNote].filter(Boolean).join(" "));
     } else {
       setHint(response.result?.reason || "已填入，但还没有发出。", true);
@@ -2402,6 +2426,8 @@ async function renderLibrary() {
             updateCharCount();
           }),
           item.url ? makeButton("打开来源", "outlined", () => runSafe(() => openUrl(item.url))) : null,
+        ]),
+        actionRow([
           makeButton("展开", "outlined", () => article.classList.toggle("expanded")),
           makeButton("已发布", "outlined", () =>
             runSafe(async () => {
@@ -2427,6 +2453,7 @@ async function renderLibrary() {
       return article;
     })
   );
+  syncButtonGroups();
 }
 
 async function renderBookmarks() {
@@ -2479,19 +2506,20 @@ async function renderBookmarks() {
       note.addEventListener("change", saveMeta);
       tag.addEventListener("change", saveMeta);
       status.addEventListener("change", saveMeta);
+      const fields = document.createElement("div");
+      fields.className = "card-fields";
+      fields.append(labeledField("备注", note), labeledField("标签", tag), labeledField("状态", status));
       article.append(
         textEl("p", `${item.author || "已收藏"}${item.status ? ` · ${item.status}` : ""}`, "who"),
         textEl("p", item.tweetText || ""),
-        note,
-        tag,
-        status,
+        fields,
         actionRow([
           makeButton("打开", "outlined", () => runSafe(() => openUrl(item.tweetUrl))),
           makeButton("对照", "outlined", () => {
             els.instruction.value = `对照这条收藏：${item.tweetText || ""}`;
             setHint("已把收藏写入补充要求，可继续改写或分析。");
           }),
-          makeButton("入库", "outlined", () =>
+          makeButton("入库", "tonal", () =>
             runSafe(async () => {
               if (previewMode) return;
               await send("SAVE_LIBRARY_ITEM", {
@@ -2516,6 +2544,7 @@ async function renderBookmarks() {
       return article;
     })
   );
+  syncButtonGroups();
 }
 
 async function openUrl(url) {
@@ -2848,6 +2877,7 @@ function renderDraftImages(state) {
   );
   syncImageCountLabel();
   if (els.draftImageAlt) els.draftImageAlt.textContent = state.alt || "";
+  syncButtonGroups();
   fitDraftHeight();
 }
 
@@ -3114,6 +3144,7 @@ function updateCharCount() {
   const weighted = xWeightedLength(text);
   document.body.dataset.thread = isThread ? "1" : "0";
   if (els.fillNextThreadBtn) els.fillNextThreadBtn.hidden = !isThread;
+  syncButtonGroups();
   if (els.charCount) {
     els.charCount.hidden = false;
     const overLimit = Boolean(text) && !isThread && weighted > postLimit;
@@ -3819,10 +3850,24 @@ function makeButton(label, className, onClick) {
   return button;
 }
 
+function labeledField(label, control) {
+  const field = document.createElement("label");
+  field.className = "field";
+  const caption = document.createElement("span");
+  caption.textContent = label;
+  field.append(caption, control);
+  return field;
+}
+
 function actionRow(buttons) {
   const row = document.createElement("div");
-  row.className = "row wrap";
-  row.append(...buttons.filter(Boolean));
+  row.className = "btn-group connected";
+  row.setAttribute("role", "group");
+  const items = buttons.filter(Boolean);
+  row.append(...items);
+  items.forEach((button, index) => {
+    button.dataset.edge = items.length === 1 ? "both" : index === 0 ? "start" : index === items.length - 1 ? "end" : "middle";
+  });
   return row;
 }
 
@@ -3876,6 +3921,7 @@ function splitDraftLinks() {
   }
   if (els.copyFirstReplyBtn) els.copyFirstReplyBtn.hidden = false;
   if (els.fillFirstReplyBtn) els.fillFirstReplyBtn.hidden = false;
+  syncButtonGroups();
   renderInsight([
     "主帖已去掉外链，结论留在草稿里。",
     `一楼草稿：${result.reply}`,
@@ -4018,6 +4064,7 @@ function skipProofImages() {
   renderDraftImages(null);
   if (els.imageCount) els.imageCount.value = "0";
   if (els.skipProofImageBtn) els.skipProofImageBtn.hidden = true;
+  syncButtonGroups();
   setHint("已跳过生图。请下载或附上真实截图后再发。");
 }
 

@@ -112,7 +112,7 @@ assert(content.includes("readTweetText"), "content script joins every visible po
 assert(content.includes("readViews"), "content script reads views from the status timestamp row");
 assert(content.includes('data-article-part="body"'), "content script reads current X articles");
 assert(content.includes("collectContextWhenReady"), "refresh waits for post or article text");
-assert(content.includes('CONTENT_REV = "0.16.2"'), "content script reports the reader revision");
+assert(content.includes('CONTENT_REV = "0.17.1"'), "content script reports the reader revision");
 const sourceReader = readFileSync(new URL("../src/content/source-reader.js", import.meta.url), "utf8");
 assert(sourceReader.includes("#js_content"), "source reader reads WeChat article bodies");
 assert(sourceReader.includes("github-file") && sourceReader.includes("/raw/"), "source reader reads GitHub files");
@@ -121,7 +121,7 @@ assert(sourceReader.includes("readZhihuPage") && sourceReader.includes("readGene
 assert(sourceReader.includes("readVideoPage") && sourceReader.includes("没有读到字幕"), "video sources only use visible title, description, and captions");
 assert(sourceReader.includes("joinedText"), "video captions join every visible subtitle segment");
 assert(sourceReader.includes('meta[name="${property}"]'), "source reader reads both Open Graph and name metadata");
-assert(sourceReader.includes('CONTENT_REV = "0.16.2"'), "source reader reports the reader revision");
+assert(sourceReader.includes('CONTENT_REV = "0.17.1"'), "source reader reports the reader revision");
 assert(sourceReader.includes("startTracking"), "source reader follows in-page navigation");
 assert(sourceReader.includes("emitGeneration"), "source reader ignores stale page reads after navigation");
 assert(sourceReader.includes("请打开一篇掘金文章后再刷新"), "source reader rejects Juejin homepages");
@@ -161,6 +161,8 @@ assert(sidepanelHtml.includes('data-step="1"'), "the four-step path can mark the
 assert(sidepanelHtml.includes("检索 1000 个运营功能点"), "side panel searches the 1000-point catalog");
 assert(sidepanelHtml.includes("当前材料"), "side panel labels the workbench as current material");
 assert(sidepanelHtml.includes('id="saveSourceBtn"') && sidepanel.includes("saveCurrentMaterial"), "current material can be saved into the local library");
+assert(sidepanelHtml.includes('id="materialGroup"'), "current material actions use a connected button group");
+assert(sidepanelHtml.indexOf('id="recreateBtn"') < sidepanelHtml.indexOf('id="bookmarkBtn"') && sidepanelHtml.indexOf('id="bookmarkBtn"') < sidepanelHtml.indexOf('id="saveSourceBtn"'), "recreate, bookmark, and save sit in the same material button group");
 assert(sidepanel.includes("filterCatalog"), "side panel filters the full catalog");
 assert(sidepanel.includes("xWeightedLength"), "side panel shows weighted length");
 assert(sidepanel.includes("busyOverlay"), "side panel script toggles the generation overlay");
@@ -196,7 +198,12 @@ assert(sidepanelCss.includes("min-height: 0"), "side panel scroll region can shr
 assert(sidepanelCss.includes("::-webkit-scrollbar"), "side panel shows a visible scrollbar");
 assert(sidepanelCss.includes("overflow-y: scroll"), "side panel keeps the scrollbar visible");
 assert(sidepanelHtml.indexOf('class="scroll"') < sidepanelHtml.indexOf('class="context-strip"'), "current post sits inside the page scroll region");
-assert(manifest.version === "0.16.2", "manifest version matches the reader revision");
+assert(manifest.version === "0.17.1", "manifest version matches the reader revision");
+assert(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version === manifest.version, "package version matches the manifest");
+assert(sidepanelHtml.includes(`v${manifest.version}`), "settings dialog shows the current version");
+assert(sidepanel.includes(`"${manifest.version}"`), "side panel falls back to the current version");
+assert(readFileSync(new URL("../src/lib/generation.js", import.meta.url), "utf8").includes(`PROMPT_VERSION = "${manifest.version}"`), "prompt version matches the manifest");
+assert(readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8").includes(`## ${manifest.version}`), "changelog starts with the current version");
 assert(sidepanelHtml.includes('id="analysisToDraftBtn"'), "analysis can be turned into a publishable draft");
 assert(sidepanel.includes("skipProofImages"), "proof claims can skip generated images");
 assert(sidepanel.includes("markLibraryPublished"), "publishing marks the matching library item as published");
@@ -253,6 +260,8 @@ assert(sidepanelCss.includes(".composer > *"), "composer children keep their hei
 assert(sidepanelCss.includes("flex-shrink: 0"), "opening fold preview does not squash the draft field");
 assert(sidepanel.includes("bindFoldPreviewLayout"), "opening fold preview refits the draft panel");
 assert(sidepanelHtml.includes('id="draftMedia"'), "recreate can show a generated image");
+assert(sidepanelHtml.includes('id="imageActionGroup"'), "draft image actions use a connected button group");
+assert(sidepanelHtml.includes('aria-label="配图生成"') && sidepanelHtml.includes('aria-label="配图导出"'), "draft image actions split generate and export groups");
 assert(sidepanelHtml.includes('id="imageCount"'), "recreate can choose how many images to generate");
 assert(sidepanelHtml.includes('value="0">无</option>'), "recreate can skip image generation");
 assert(sidepanelHtml.includes('value="1" selected'), "recreate defaults to a single image");
@@ -436,6 +445,11 @@ assert(!sourceReader.includes("history[method]"), "source reader no longer patch
 assert(sidepanel.includes("填下一条") || sidepanelHtml.includes("填下一条"), "thread drafts can fill the next part");
 assert(sidepanelHtml.indexOf('id="copyBtn"') < sidepanelHtml.indexOf('id="fillPostBtn"'), "copy stays with the draft tools above fill");
 assert(sidepanelHtml.indexOf('id="undoDraftBtnBar"') < sidepanelHtml.indexOf('id="saveBtn"'), "undo sits with copy and save in the first action row");
+assert(sidepanelHtml.includes('class="btn-group connected"'), "draft actions use a connected Material button group");
+assert(sidepanelHtml.includes('id="publishGroup"'), "fill and send share one publish button group");
+assert(sidepanelHtml.indexOf('id="fillPostBtn"') < sidepanelHtml.indexOf('id="sendPostBtn"'), "fill post and send rewrite stay in the same publish group");
+assert(sidepanel.includes("syncButtonGroups"), "button groups restyle their first and last visible actions");
+assert(sidepanelCss.includes("gap: 2px"), "connected button groups keep the 2dp Material gap");
 assert(sidepanel.includes('dataset.thread'), "slash threads reveal the next-part fill button");
 const tokensCss = readFileSync(new URL("../src/styles/tokens.css", import.meta.url), "utf8");
 assert(tokensCss.includes("--state-drag: 0.16"), "drag state layer uses 16 percent opacity");
@@ -443,6 +457,10 @@ assert(tokensCss.includes("--touch-target: 48px"), "touch targets keep a 48dp mi
 assert(tokensCss.includes("--md-sys-color-tertiary"), "theme tokens include a tertiary color");
 assert(sidepanelCss.includes(".tabs button::after"), "tabs do not use hover state layers");
 assert(sidepanelHtml.includes('title="打开设置"'), "settings icon button describes its action");
+assert(sidepanelCss.includes("padding: 8px var(--inset);"), "header actions share the same inset as the four-step button group");
+assert(sidepanel.includes('row.className = "btn-group connected"'), "list card actions render as connected button groups");
+assert(sidepanel.includes('labeledField("备注"'), "bookmark cards label the note, tag, and status fields");
+assert(sidepanelHtml.includes('aria-label="收藏整理"'), "bookmark tools sit in a standard button group");
 assert(sidepanel.includes("分析已写入分析区"), "analyze results stay in the analysis pane");
 assert(llm.includes("include_usage"), "streamed completions request token usage");
 assert(outlineSourceText("a".repeat(2000)).includes("材料提纲"), "long source text is outlined before prompting");

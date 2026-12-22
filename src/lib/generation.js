@@ -1,4 +1,4 @@
-export const PROMPT_VERSION = "0.16.2";
+export const PROMPT_VERSION = "0.17.1";
 
 const LOW_TEMP_ACTIONS = new Set(["check", "risk", "keywords", "facts", "digest", "faq", "dissent", "analyze"]);
 const MID_TEMP_ACTIONS = new Set(["imagePrompt", "imageAlt", "translate"]);

@@ -76,10 +76,12 @@
       </div>
       <div id="metrics" class="metric-row" aria-live="polite"></div>
       <pre id="contextBody" class="context" title="点击展开或收起正文">还没有读到页面内容。</pre>
-      <div class="context-actions">
+      <div class="context-actions btn-group connected" id="materialTools" role="group" aria-label="材料分析">
         <button id="analyzeBtn" type="button">分析</button>
-        <button id="recreateBtn" class="tonal" type="button">二创</button>
         <button id="pipelineBtn" class="outlined" type="button">三条候选</button>
+      </div>
+      <div class="context-actions btn-group connected" id="materialGroup" role="group" aria-label="当前材料操作">
+        <button id="recreateBtn" class="tonal" type="button">二创</button>
         <button id="bookmarkBtn" class="outlined" type="button">收藏</button>
         <button id="saveSourceBtn" class="outlined" type="button">收入材料</button>
       </div>
@@ -362,20 +364,22 @@
           <h2>已收藏</h2>
           <button id="reloadBookmarks" class="text-btn" type="button">刷新</button>
         </div>
-        <label class="field">
-          <span>搜索收藏</span>
-          <input id="bookmarkFilter" type="search" placeholder="作者、正文、备注或标签" />
-        </label>
-        <label class="field">
-          <span>处理状态</span>
-          <select id="bookmarkStatusFilter">
-            <option value="">全部状态</option>
-            <option value="待回复">待回复</option>
-            <option value="待二创">待二创</option>
-            <option value="已处理">已处理</option>
-          </select>
-        </label>
-        <div class="chip-actions">
+        <div class="search-row">
+          <label class="field grow">
+            <span>搜索收藏</span>
+            <input id="bookmarkFilter" type="search" placeholder="作者、正文、备注或标签" />
+          </label>
+          <label class="field">
+            <span>处理状态</span>
+            <select id="bookmarkStatusFilter">
+              <option value="">全部状态</option>
+              <option value="待回复">待回复</option>
+              <option value="待二创">待二创</option>
+              <option value="已处理">已处理</option>
+            </select>
+          </label>
+        </div>
+        <div class="chip-actions btn-group standard" role="group" aria-label="收藏整理">
           <button id="bookmarkTopicBtn" class="outlined" type="button">从收藏生成选题</button>
           <button id="bookmarkSentenceBtn" class="outlined" type="button">提取可复用句子</button>
           <button id="bookmarkSignalBtn" class="outlined" type="button">高收藏选题</button>
@@ -405,7 +409,7 @@
             </select>
           </label>
         </div>
-        <div class="chip-actions">
+        <div class="chip-actions btn-group standard" role="group" aria-label="素材备份">
           <button id="exportLibraryBtn" class="outlined" type="button">导出素材</button>
           <button id="importLibraryBtn" class="outlined" type="button">导入素材</button>
           <input id="importLibraryFile" type="file" accept="application/json" hidden />
@@ -564,12 +568,16 @@
         <div id="draftImageList" class="draft-image-list"></div>
         <figcaption>
           <p id="draftImageAlt" class="meta"></p>
-          <div class="chip-actions">
-            <button id="regenImageBtn" class="outlined" type="button">重配图</button>
-            <button id="redrawImageBtn" class="outlined" type="button">重绘当前张</button>
-            <button id="skipProofImageBtn" class="outlined" type="button" hidden>改附真图</button>
-            <button id="downloadImageBtn" class="outlined" type="button">下载全部</button>
-            <button id="copyImageAltBtn" class="outlined" type="button">复制说明</button>
+          <div class="image-action-groups" id="imageActionGroup">
+            <div class="btn-group connected" role="group" aria-label="配图生成">
+              <button id="regenImageBtn" class="outlined" type="button">重配图</button>
+              <button id="redrawImageBtn" class="outlined" type="button">重绘当前张</button>
+              <button id="skipProofImageBtn" class="outlined" type="button" hidden>改附真图</button>
+            </div>
+            <div class="btn-group connected" role="group" aria-label="配图导出">
+              <button id="downloadImageBtn" class="outlined" type="button">下载全部</button>
+              <button id="copyImageAltBtn" class="outlined" type="button">复制说明</button>
+            </div>
           </div>
         </figcaption>
       </figure>
@@ -587,16 +595,20 @@
       <button id="analysisToDraftBtn" class="outlined" type="button" hidden>把分析写成草稿</button>
       </div>
       <div class="composer-actions">
-        <button id="copyBtn" class="text-btn" type="button">复制</button>
-        <button id="undoDraftBtnBar" class="text-btn" type="button">撤销</button>
-        <button id="saveBtn" class="tonal" type="button">入库</button>
-        <button id="fillReplyBtn" class="outlined act-reply" type="button">填入回复</button>
-        <button id="fillPostBtn" class="outlined act-post" type="button">填入发帖</button>
-        <button id="fillNextThreadBtn" class="outlined act-post" type="button" hidden>填下一条</button>
-        <button id="copyFirstReplyBtn" class="outlined" type="button" hidden>复制一楼</button>
-        <button id="fillFirstReplyBtn" class="outlined" type="button" hidden>填入一楼</button>
-        <button id="sendReplyBtn" class="act-reply" type="button">发送评论</button>
-        <button id="sendPostBtn" class="act-post" type="button">发送改写</button>
+        <div class="btn-group connected" role="group" aria-label="草稿工具">
+          <button id="copyBtn" class="outlined" type="button">复制</button>
+          <button id="undoDraftBtnBar" class="outlined" type="button">撤销</button>
+          <button id="saveBtn" class="tonal" type="button">入库</button>
+        </div>
+        <div class="btn-group connected publish-group" id="publishGroup" role="group" aria-label="填入并发送">
+          <button id="fillReplyBtn" class="outlined act-reply" type="button">填入回复</button>
+          <button id="fillPostBtn" class="outlined act-post" type="button">填入发帖</button>
+          <button id="fillNextThreadBtn" class="outlined act-post" type="button" hidden>填下一条</button>
+          <button id="copyFirstReplyBtn" class="outlined" type="button" hidden>复制一楼</button>
+          <button id="fillFirstReplyBtn" class="outlined" type="button" hidden>填入一楼</button>
+          <button id="sendReplyBtn" class="act-reply" type="button">发送评论</button>
+          <button id="sendPostBtn" class="act-post" type="button">发送改写</button>
+        </div>
       </div>
       <p id="doNotList" class="meta">不做：自动连发、批量互动、伪造截图证据。</p>
       <p id="hint" class="hint" role="status" aria-live="polite">发送和收藏都要确认后才会执行。</p>
@@ -686,7 +698,7 @@
           <button id="settingsSaveBtn" type="button">保存</button>
         </div>
         <p id="settingsStatus" class="meta">保存后即可在侧栏生成草稿。</p>
-        <p id="appVersion" class="meta">v0.16.2</p>
+        <p id="appVersion" class="meta">v0.17.1</p>
         <p class="meta">不做：自动连发、批量互动、伪造截图证据。</p>
       </section>
     </div>
