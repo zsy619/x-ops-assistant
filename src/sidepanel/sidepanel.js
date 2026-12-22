@@ -838,6 +838,9 @@ function applyButtonHints() {
     fillPostBtn: "写入发帖框，不直接发送",
     sendPostBtn: "确认后发送",
     simpleToggle: "切换简洁模式和全部功能",
+    openOptions: "打开设置",
+    closeSettings: "关闭设置",
+    closeCommand: "关闭命令面板",
     saveSourceBtn: "把当前正文存进素材库",
     copyBtn: "复制草稿",
     undoDraftBtnBar: "回到上一版草稿和配图",
@@ -3106,14 +3109,16 @@ function switchTab(name) {
 
 function updateCharCount() {
   const text = els.output.value.trim();
-  const parts = text ? splitThread(text) : [];
-  const isThread = parts.length >= 2 && /(?:^|\n)\s*\d+\s*[\/\.、\)]\s*/.test(text);
+  const plan = text ? threadFillPlan(text) : { parts: [], label: "" };
+  const isThread = plan.parts.length >= 2;
   const weighted = xWeightedLength(text);
+  document.body.dataset.thread = isThread ? "1" : "0";
+  if (els.fillNextThreadBtn) els.fillNextThreadBtn.hidden = !isThread;
   if (els.charCount) {
     els.charCount.hidden = false;
     const overLimit = Boolean(text) && !isThread && weighted > postLimit;
     els.charCount.textContent = text
-      ? `${isThread ? `线程 ${parts.length} 条 · ` : ""}加权 ${weighted} / ${postLimit}${overLimit ? " · 超限" : ""}`
+      ? `${isThread ? `线程 ${plan.parts.length} 条 · ` : ""}加权 ${weighted} / ${postLimit}${overLimit ? " · 超限" : ""}`
       : "";
     els.charCount.classList.toggle("warn", overLimit);
   }
@@ -3125,7 +3130,7 @@ function updateCharCount() {
   }
   fitDraftHeight();
   const empty = !text;
-  [els.copyBtn, els.fillReplyBtn, els.fillPostBtn, els.saveBtn, els.sendReplyBtn, els.sendPostBtn].forEach((button) => {
+  [els.copyBtn, els.fillReplyBtn, els.fillPostBtn, els.fillNextThreadBtn, els.saveBtn, els.sendReplyBtn, els.sendPostBtn].forEach((button) => {
     if (button) button.disabled = empty || busy;
   });
   syncPageActionState();

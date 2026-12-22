@@ -21,7 +21,7 @@
       <div class="header-actions">
         <button id="simpleToggle" class="text-btn" type="button">全部功能</button>
         <button id="llmStatus" class="status-pill" type="button">尚未配置</button>
-        <button id="openOptions" class="icon-btn" type="button" aria-label="设置">
+        <button id="openOptions" class="icon-btn" type="button" aria-label="设置" title="打开设置">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.2 7.2 0 0 0-1.63-.94l-.36-2.54A.5.5 0 0 0 13.9 2h-3.8a.5.5 0 0 0-.49.42l-.36 2.54c-.59.24-1.13.55-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.48a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94L2.83 14.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.23.4.32.64.22l2.39-.96c.5.39 1.04.7 1.63.94l.36 2.54c.05.24.25.42.49.42h3.8c.24 0 .44-.18.49-.42l.36-2.54c.59-.24 1.13-.55 1.63-.94l2.39.96c.24.1.51 0 .64-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58ZM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7Z"/>
           </svg>
@@ -588,11 +588,11 @@
       </div>
       <div class="composer-actions">
         <button id="copyBtn" class="text-btn" type="button">复制</button>
+        <button id="undoDraftBtnBar" class="text-btn" type="button">撤销</button>
+        <button id="saveBtn" class="tonal" type="button">入库</button>
         <button id="fillReplyBtn" class="outlined act-reply" type="button">填入回复</button>
         <button id="fillPostBtn" class="outlined act-post" type="button">填入发帖</button>
         <button id="fillNextThreadBtn" class="outlined act-post" type="button" hidden>填下一条</button>
-        <button id="saveBtn" class="tonal" type="button">入库</button>
-        <button id="undoDraftBtnBar" class="text-btn" type="button">撤销</button>
         <button id="copyFirstReplyBtn" class="outlined" type="button" hidden>复制一楼</button>
         <button id="fillFirstReplyBtn" class="outlined" type="button" hidden>填入一楼</button>
         <button id="sendReplyBtn" class="act-reply" type="button">发送评论</button>
@@ -629,7 +629,7 @@
       <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
         <div class="dialog-head">
           <h2 id="settingsTitle">设置</h2>
-          <button id="closeSettings" class="icon-btn" type="button" aria-label="关闭">
+          <button id="closeSettings" class="icon-btn" type="button" aria-label="关闭" title="关闭设置">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M18.3 5.71 12 12.01 5.7 5.71 4.29 7.12 10.59 13.4 4.29 19.7 5.7 21.11 12 14.82 18.3 21.11 19.71 19.7 13.41 13.4 19.71 7.12z"/>
             </svg>
@@ -704,7 +704,7 @@
       <section class="dialog command-dialog" role="dialog" aria-modal="true" aria-labelledby="commandTitle">
         <div class="dialog-head">
           <h2 id="commandTitle">命令面板</h2>
-          <button id="closeCommand" class="icon-btn" type="button" aria-label="关闭">
+          <button id="closeCommand" class="icon-btn" type="button" aria-label="关闭" title="关闭命令面板">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M18.3 5.71 12 12.01 5.7 5.71 4.29 7.12 10.59 13.4 4.29 19.7 5.7 21.11 12 14.82 18.3 21.11 19.71 19.7 13.41 13.4 19.71 7.12z"/>
             </svg>

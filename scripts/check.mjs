@@ -395,6 +395,17 @@ assert(threadFillPlan(longPostDraft).label === "", "paragraph breaks are not tre
 assert(threadFillPlan(longPostDraft).done, "a single long post is filled in one step");
 assert(threadFillPlan("第一行钩子。\n第二行补充。\n第三行收尾。").text.includes("第三行收尾。"), "single-newline drafts keep later lines");
 assert(threadFillPlan("1/ 只有一条\n\n后面还有一段").text.includes("后面还有一段"), "a single numbered paragraph is still one post");
+const numberedListDraft = [
+  "Google 官方这次更新的重点不是再堆 prompt。",
+  "",
+  "1. google-gemini/gemini-skills：覆盖 Gemini 4 Live",
+  "2. google-gemini/gemini-cli：交互技能",
+  "3. 先看这三个官方仓库",
+  "🔗 开源地址：https://github.com/google-gemini/gemini-skills",
+].join("\n");
+assert(threadFillPlan(numberedListDraft).text === numberedListDraft, "numbered lists stay one post and fill in full");
+assert(threadFillPlan(numberedListDraft).label === "", "1. 2. 3. list markers are not treated as a thread");
+assert(threadFillPlan("1/ 先看仓库\n\n2/ 再看来源").parts.length === 2, "slash-numbered drafts still fill as a thread");
 const threadSource = readFileSync(new URL("../src/sidepanel/thread.js", import.meta.url), "utf8");
 assert(!threadSource.includes("splitThread"), "fill planning does not reuse paragraph-based thread splitting");
 const composerHelpers = (() => {
@@ -423,6 +434,15 @@ assert(readFileSync(new URL("../test/fixtures/x-status.html", import.meta.url), 
 assert(sourceReader.includes("flushEmit") && sourceReader.includes("400"), "source reader debounces DOM-driven refreshes");
 assert(!sourceReader.includes("history[method]"), "source reader no longer patches page history methods");
 assert(sidepanel.includes("填下一条") || sidepanelHtml.includes("填下一条"), "thread drafts can fill the next part");
+assert(sidepanelHtml.indexOf('id="copyBtn"') < sidepanelHtml.indexOf('id="fillPostBtn"'), "copy stays with the draft tools above fill");
+assert(sidepanelHtml.indexOf('id="undoDraftBtnBar"') < sidepanelHtml.indexOf('id="saveBtn"'), "undo sits with copy and save in the first action row");
+assert(sidepanel.includes('dataset.thread'), "slash threads reveal the next-part fill button");
+const tokensCss = readFileSync(new URL("../src/styles/tokens.css", import.meta.url), "utf8");
+assert(tokensCss.includes("--state-drag: 0.16"), "drag state layer uses 16 percent opacity");
+assert(tokensCss.includes("--touch-target: 48px"), "touch targets keep a 48dp minimum");
+assert(tokensCss.includes("--md-sys-color-tertiary"), "theme tokens include a tertiary color");
+assert(sidepanelCss.includes(".tabs button::after"), "tabs do not use hover state layers");
+assert(sidepanelHtml.includes('title="打开设置"'), "settings icon button describes its action");
 assert(sidepanel.includes("分析已写入分析区"), "analyze results stay in the analysis pane");
 assert(llm.includes("include_usage"), "streamed completions request token usage");
 assert(outlineSourceText("a".repeat(2000)).includes("材料提纲"), "long source text is outlined before prompting");

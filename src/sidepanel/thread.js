@@ -1,10 +1,10 @@
-const NUMBERED_THREAD = /(?:^|\n)\s*\d+\s*[\/\.、\)]\s*/;
+const SLASH_THREAD = /(?:^|\n)\s*\d+\s*\/\s*/;
 
 function numberedThreadParts(text) {
   const source = String(text || "").trim();
-  if (!source || !NUMBERED_THREAD.test(source)) return [];
+  if (!source || !SLASH_THREAD.test(source)) return [];
   const parts = source
-    .split(/(?:^|\n)\s*\d+\s*[\/\.、\)]\s*/)
+    .split(/(?:^|\n)\s*\d+\s*\/\s*/)
     .map((part) => part.trim())
     .filter(Boolean);
   return parts.length >= 2 ? parts : [];
