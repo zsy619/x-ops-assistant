@@ -245,9 +245,7 @@ const els = {
   genReplyBtn: document.getElementById("genReplyBtn"),
   replyDrafts: document.getElementById("replyDrafts"),
   replyAuditBtn: document.getElementById("replyAuditBtn"),
-  replyAuditBtnBar: document.getElementById("replyAuditBtnBar"),
   replyAuditList: document.getElementById("replyAuditList"),
-  replyAuditListBar: document.getElementById("replyAuditListBar"),
   keywordBtn: document.getElementById("keywordBtn"),
   keywordChips: document.getElementById("keywordChips"),
   searchMode: document.getElementById("searchMode"),
@@ -659,7 +657,6 @@ function bindWorkspace() {
   els.contentBuildBtn?.addEventListener("click", () => runSafe(generateContentBuildDraft));
   els.genReplyBtn.addEventListener("click", () => runSafe(() => generate("reply")));
   els.replyAuditBtn?.addEventListener("click", () => renderReplyAudit());
-  els.replyAuditBtnBar?.addEventListener("click", () => renderReplyAudit());
   els.keywordBtn.addEventListener("click", () => runSafe(extractKeywords));
   els.searchBtn.addEventListener("click", () => runSafe(searchSimilar));
   els.reloadSearch.addEventListener("click", () => runSafe(reloadSearchResults));
@@ -1121,7 +1118,7 @@ function applyTheme(mode) {
 }
 
 function showVersion() {
-  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.29.0";
+  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.29.1";
   if (els.appVersion) els.appVersion.textContent = `v${version}`;
 }
 
@@ -2357,27 +2354,27 @@ function renderReplyDrafts(text) {
 }
 
 function renderReplyAudit() {
+  if (!els.replyAuditList) return;
   const text = els.output?.value.trim() || "";
   const result = auditReplyQuality(text, {
     ...(currentContext || {}),
     instruction: els.instruction?.value.trim() || "",
   });
-  for (const list of [els.replyAuditList, els.replyAuditListBar]) {
-    if (!list) continue;
-    list.replaceChildren();
-    const head = document.createElement("li");
-    head.className = "head";
-    head.textContent = result.empty ? "还没有评论草稿可以自检。" : `${replyQualitySummary(result)}（命中率 ${result.score}%）`;
-    list.append(head);
+  els.replyAuditList.replaceChildren();
+  const head = document.createElement("li");
+  head.className = "head";
+  head.textContent = result.empty ? "还没有评论草稿可以自检。" : `${replyQualitySummary(result)}（命中率 ${result.score}%）`;
+  els.replyAuditList.append(head);
+  if (!result.empty) {
     for (const item of result.checks) {
       const row = document.createElement("li");
       row.className = item.skipped ? "guide" : item.ok ? "ok" : "fail";
       const mark = item.skipped ? "·" : item.ok ? "✓" : "✗";
       row.textContent = `${mark} ${item.id}. ${item.label}${item.detail && !item.ok ? `：${item.detail}` : item.skipped ? "：生成时约束" : ""}`;
-      list.append(row);
+      els.replyAuditList.append(row);
     }
-    list.hidden = false;
   }
+  els.replyAuditList.hidden = false;
   setHint(result.empty ? "先生成或粘贴一条评论草稿，再点评论自检。" : "评论自检按对准原帖、信息增量、对话潜力和分寸核对硬指标。");
 }
 
@@ -2437,7 +2434,6 @@ function setFormLocked(locked) {
   if (els.contentBuildAuditBtn) els.contentBuildAuditBtn.disabled = locked;
   if (els.contentBuildBtn) els.contentBuildBtn.disabled = locked;
   if (els.replyAuditBtn) els.replyAuditBtn.disabled = locked;
-  if (els.replyAuditBtnBar) els.replyAuditBtnBar.disabled = locked;
 }
 
 function setGenerationBusyLabel(label) {
@@ -4787,7 +4783,7 @@ async function compressImageSrc(src, spec) {
 
 async function exportFullBackup() {
   const payload = previewMode ? {} : await send("EXPORT_BACKUP");
-  payload.version = globalThis.chrome?.runtime?.getManifest?.().version || "0.29.0";
+  payload.version = globalThis.chrome?.runtime?.getManifest?.().version || "0.29.1";
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");

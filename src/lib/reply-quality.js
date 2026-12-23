@@ -117,8 +117,10 @@ export function auditReplyQuality(draft, context = {}) {
   const post = String(context.tweetText || context.pageText || "");
   const replies = Array.isArray(context.replies) ? context.replies : [];
   const replyBlob = replies.map((item) => item.text || "").join("\n");
+  if (!text) {
+    return { empty: true, passed: 0, total: 0, score: 0, checks: [] };
+  }
   const checks = REPLY_QUALITY_POINTS.map((point) => {
-    if (!text) return check(point, false, "还没有评论草稿");
     switch (point.id) {
       case 1:
         return check(point, mentionsSource(text, post) || mentionsSource(text, replyBlob), "还没点到原帖或评论里的具体对象");

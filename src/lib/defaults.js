@@ -13,7 +13,7 @@ export const DEFAULT_SETTINGS = {
   instruction: "",
   voicePresets: [],
   postLimit: 280,
-  promptVersion: "0.29.0",
+  promptVersion: "0.29.1",
 };
 
 export const PROVIDER_PRESETS = {
