@@ -1486,3 +1486,30 @@ button.tonal:disabled:hover {
 .status-pill {
   min-height: 32px;
 }
+
+/* 体例自检结果 */
+.style-audit {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.style-audit li {
+  display: flex;
+  gap: 6px;
+}
+
+.style-audit .ok {
+  opacity: 0.7;
+}
+
+.style-audit .fail {
+  color: #c0392b;
+}
+
+.style-audit .head {
+  font-weight: 600;
+  margin-bottom: 2px;
+}

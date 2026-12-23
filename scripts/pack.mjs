@@ -12,13 +12,13 @@ mkdirSync(join(dest, "docs"), { recursive: true });
 mkdirSync(join(dest, "test/fixtures"), { recursive: true });
 cpSync(join(root, "src"), join(dest, "src"), { recursive: true });
 cpSync(join(root, "icons"), join(dest, "icons"), { recursive: true });
-for (const file of ["manifest.json", "README.md", "CHANGELOG.md"]) {
+for (const file of ["manifest.json", "package.json", "README.md", "CHANGELOG.md"]) {
   cpSync(join(root, file), join(dest, file));
 }
-for (const file of ["check.mjs", "build-catalog.mjs", "pack.mjs"]) {
+for (const file of ["check.mjs", "build-catalog.mjs", "audit-catalog.mjs", "pack.mjs"]) {
   cpSync(join(root, "scripts", file), join(dest, "scripts", file));
 }
-for (const file of ["ops-features.md", "permissions.md", "qa-smoke.md", "catalog-audit.md", "material-3-optimization.md", "juejin-material-spec.md"]) {
+for (const file of ["ops-features.md", "permissions.md", "qa-smoke.md", "catalog-audit.md", "material-3-optimization.md", "juejin-material-spec.md", "writing-styles.md"]) {
   cpSync(join(root, "docs", file), join(dest, "docs", file));
 }
 cpSync(join(root, "test/fixtures"), join(dest, "test/fixtures"), { recursive: true });

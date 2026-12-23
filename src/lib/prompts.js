@@ -1,4 +1,5 @@
 import { classifyImageIntent } from "./image-prompt.js";
+import { styleAppliesTo, styleSystemBlock, styleUserDirective } from "./styles.js";
 import { promptSourceText, PROMPT_VERSION } from "./generation.js";
 import { stripWechatArticleUrls } from "./ops.js";
 import { githubOpenSourceUrl, sourceHomeUrl } from "./source.js";
@@ -11,14 +12,18 @@ const TONE_HINT = {
 
 const DRAFT_ACTIONS = new Set(["post", "reply", "quote", "rewrite", "shorten", "thread", "recreate"]);
 
-export function buildMessages({ action, settings, context, instruction }) {
+export function buildMessages({ action, settings = {}, context, instruction }) {
   const language = settings.language === "en" ? "English" : "简体中文";
   const tone = TONE_HINT[settings.tone] || TONE_HINT.builder;
+  const styledAction = styleAppliesTo(action);
+  const styleBlock = styledAction ? styleSystemBlock(settings.style) : "";
   const system = [
     `你是 X 账号运营写作助手。提示词版本 ${PROMPT_VERSION}。`,
     "默认口吻面向中文科技读者：少营销，保留术语，来源可核对。",
     "只根据给定材料写作或分析，不编造未出现的事实、数据和来源。",
-    "材料不足时明确写出不确定之处。",
+    ["github", "gitlab", "gitee"].includes(context.sourceKind) && DRAFT_ACTIONS.has(action)
+      ? "推文正文直接陈述项目本身，不要写「材料称」「材料显示」「根据材料」「页面显示」「原文提到」，也不要写「我的仓库」「我的开源项目」。"
+      : "材料不足时明确写出不确定之处。",
     action === "reply"
       ? "每条草稿开头只用一个类型标签，格式为【补充事实】【提问】或【经验】，正文里不要再出现这些标签，也不要写前言或解释步骤。"
       : DRAFT_ACTIONS.has(action)
@@ -28,12 +33,14 @@ export function buildMessages({ action, settings, context, instruction }) {
       ? `分镜和总调用英文写，替代文本用${language}。语气：${tone}`
       : `输出语言：${language}。语气：${tone}`,
     "不要诱导关注，不要写夸张营销词。",
+    styleBlock,
     "不要自行截断正文。单条能说完就写一条；说不完就按推文线程来写，用 1/ 2/ 编号，每条单独成段。",
   ].join("");
 
   const user = [
     actionInstruction(action, context),
     instruction ? `用户补充要求：${instruction}` : "",
+    styledAction ? styleUserDirective(settings.style) : "",
     formatContext(context),
   ]
     .filter(Boolean)
@@ -156,24 +163,43 @@ function actionInstruction(action, context = {}) {
 
 function githubTweetInstruction(action, context = {}) {
   const repoUrl = githubRepoUrlFromContext(context);
-  const footerLabel = context.language === "en" ? "Source" : "开源地址";
-  const footer = repoUrl ? `${footerLabel}：${repoUrl}` : `${footerLabel}：加上当前仓库链接`;
+  const hostLabel = repoHostLabel(context.sourceKind, context.language);
+  const footer = repoUrl ? `${hostLabel}：${repoUrl}` : `${hostLabel}：加上当前仓库的完整链接`;
   const common = [
-    "写成可直接发布的 X 推文，不要写成 README 摘要、公众号长文或项目说明书。",
-    "第一行只写一句钩子，点出仓库能做什么或适合谁。不要寒暄，不要写「今天分享」「最近发现」「GitHub 开源项目」。",
-    "中间把材料里出现的全部内容写成清单体，每行一条。功能、用法、参数、步骤、依赖、示例、限制、适用边界都要单独成条。材料有多少项就写多少条，不要合并，不要只挑重点，不要遗漏任何一项。",
-    "为了方便扫读，第一行钩子和每一条清单都在开头放一个贴切的表情符号，每条只用一个。不要连续堆三个以上表情，最后一行开源地址前用 🔗。",
-    `最后一行必须单独写成「${footer}」。这一行后面不要再写任何内容，也不要改成「来源」「链接」或只贴裸链。`,
-    "只根据给定页面材料，不编造测试结果、性能数据、Star、下载量或未出现的功能。不要输出可提交的代码补丁，不要用 Markdown 标题或代码块。",
-    "短句、分行、信息密度高。不要按固定字数截断；一条说不完就改成线程，线程合计仍要覆盖全部要点，最后一行仍必须是开源地址。",
+    "写成可直接发布的 X 推文，学开源项目博主的写法，不要写成 README 摘要、公众号长文或项目说明书。",
+    "第一行只写一句钩子，优先写读者认得的痛点、适用人群的问题，或一个具体能力。不要寒暄，不要写「今天分享」「最近发现」「GitHub 开源项目」。",
+    "接着点名项目，用一两句说清它是什么、解决什么。页头如果写了 Star、Fork 或简介，只能按原文使用；Star 本身能构成判断时可以写进钩子，没有就不要编。",
+    "推文中间汇总这个项目的相关观点：它解决什么问题、怎么工作、适合谁、关键能力和边界。用自己的话归纳，不要逐条复述 README，也不要写成资料摘抄。",
+    "再讲清做法：它怎么工作、接到哪里、和常见做法差在哪。正文里有具体命令、规则或前后对比时，用一个例子讲清楚。",
+    "亮点只挑 3 到 8 条真正能让人决定要不要点开的内容。可以是短清单、短段或编号问题，不要把 README 每一节都抄成清单，也不要为了凑数删掉关键限制。",
+    "只写开源项目本身的核心内容：它是什么、解决什么、怎么用、有什么边界。不要写 Issue、PR、Discussion、提交记录、贡献者名单、Projects、Actions 运行状态，也不要写仓库页面上的社交数据和无关导航。",
+    "正文直接陈述项目，不要写「材料称」「材料显示」「根据材料」「页面显示」「原文提到」「README 写道」。也不要写「我的仓库」「我的开源项目」「本人仓库」。用项目名或「这个项目」来指称。",
+    "正文里有限制、边界或「不保证什么」时，用一句老实话收住。不要写「先收藏」「点赞关注」「评论区扣 1」。",
+    `仓库链接单独成行，写成「${footer}」。必须使用完整 https 地址，不要截成 github.com/owner/...，也不要只写仓库名。X 会自动把这个链接解析成仓库卡片，卡片上的图就是仓库预览，正文里不要描述这张卡片，也不要让读者去找截图。`,
+    "需要时可以在链接前加 2 到 4 个主题标签。表情可有可无，有的话每处一个，不要每行都贴。",
+    "只根据给定仓库正文写作，不编造测试结果、性能数据、Star、下载量或未出现的功能。不要输出可提交的代码补丁，不要用 Markdown 标题或代码块。",
+    "短句、分行、信息密度高。不要按固定字数截断；一条说不完就改成线程，最后一条仍要保留完整仓库链接。",
+    "仓库推文的结构优先于通用风格里的收尾提问；只使用材料事实、不编造、不诱导互动这三条底线不变。当前下拉选中的风格只改钩子、分段和表情，不改上面这些仓库推文要求。",
   ];
   if (action === "shorten") {
-    return `任务：把当前仓库材料改写成更短的 X 推文。可以缩短措辞，但不能删掉材料里的任何一项。${common.join("")}`;
+    return `任务：把当前仓库材料改写成更短的 X 推文。可以缩短措辞，但要保住钩子、做法、一个关键例子和完整仓库链接。${common.join("")}`;
   }
   if (action === "thread") {
-    return `任务：把当前仓库材料写成适合 X 的线程。第 1 条是钩子，后面用清单体覆盖全部要点，最后一条收束并保留开源地址。${common.join("")}`;
+    return `任务：把当前仓库材料写成适合 X 的线程。第 1 条是钩子，后面讲做法和亮点，最后一条收束并保留完整仓库链接。${common.join("")}`;
   }
-  return `任务：基于当前仓库材料做二次创作，写成可发布的 X 推文。清单必须覆盖材料中的全部内容，不能有任何遗漏。${common.join("")}`;
+  return `任务：基于当前仓库材料做二次创作，写成可发布的 X 推文。按痛点或能力切入，讲清做法，只保留能让人决定点开的亮点。${common.join("")}`;
+}
+
+function repoHostLabel(kind = "github", language = "zh") {
+  if (kind === "gitlab") return "GitLab";
+  if (kind === "gitee") return "Gitee";
+  return language === "en" ? "GitHub" : "GitHub";
+}
+
+function repoSourceLabel(context = {}) {
+  if (["github", "gitlab", "gitee"].includes(context.sourceKind)) return "仓库正文";
+  if (context.sourceKind && context.sourceKind !== "x") return "当前材料正文";
+  return "当前帖正文";
 }
 
 function githubRepoUrlFromContext(context = {}) {
@@ -196,7 +222,7 @@ function formatContext(context = {}) {
     context.sourceKind ? `材料来源：${context.sourceKind}` : "",
     context.url && !wechat ? `页面 URL：${context.url}` : "",
     context.author ? `作者：${context.author}` : "",
-    tweetText ? `${context.sourceKind && context.sourceKind !== "x" ? "当前材料正文" : "当前帖正文"}：\n${promptSourceText(tweetText, context)}` : "",
+    tweetText ? `${repoSourceLabel(context)}：\n${promptSourceText(tweetText, context)}` : "",
     replies ? `相关评论：\n${replies}` : "",
     selection && selection !== tweetText ? `用户选中文本：\n${selection}` : "",
     context.pageKind ? `页面类型：${context.pageKind}` : "",

@@ -7,10 +7,11 @@ export const DEFAULT_SETTINGS = {
   temperature: 0.7,
   language: "zh",
   tone: "builder",
+  style: "x-tech",
   instruction: "",
   voicePresets: [],
   postLimit: 280,
-  promptVersion: "0.20.2",
+  promptVersion: "0.25.0",
 };
 
 export const PROVIDER_PRESETS = {

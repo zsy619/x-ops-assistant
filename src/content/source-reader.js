@@ -3,7 +3,7 @@
   if (isSameLiveSession()) return;
   teardownPreviousSession();
 
-  const CONTENT_REV = "0.20.2";
+  const CONTENT_REV = "0.25.0";
   const MAX_WECHAT = 16000;
   const MAX_GITHUB = 48000;
   let lastSignature = "";
@@ -302,10 +302,17 @@
         return emptyContext("github-file", "这个文件太长，不适合直接当材料。请改开 README，或只选中要改写的片段。");
       }
     } else if (info.kind === "issue" || info.kind === "pr" || info.kind === "discussion") {
-      pageKind = info.kind === "pr" ? "github-pr" : info.kind === "discussion" ? "github-discussion" : "github-issue";
-      await waitFor(() => issueTitle() || issueBody());
-      title = issueTitle() || title;
-      body = selection || issueBody();
+      const readme = await readRepoCoreReadme(info, "github");
+      if (readme) {
+        pageKind = "github-readme";
+        title = `${info.owner}/${info.repo}`;
+        body = readme;
+      } else {
+        pageKind = info.kind === "pr" ? "github-pr" : info.kind === "discussion" ? "github-discussion" : "github-issue";
+        await waitFor(() => issueTitle() || issueBody());
+        title = issueTitle() || title;
+        body = selection || issueBody();
+      }
     } else if (info.kind === "release") {
       pageKind = "github-release";
       await waitFor(() => releaseNotes());
@@ -328,9 +335,10 @@
     }
     const header = [
       `仓库：${info.owner}/${info.repo}`,
+      ...repoFacts(),
       info.path ? `文件：${info.path}` : "",
-      info.number ? `编号：#${info.number}` : "",
-      `链接：${location.href}`,
+      pageKind === "github-readme" ? "" : info.number ? `编号：#${info.number}` : "",
+      `链接：${pageKind === "github-readme" ? `https://github.com/${info.owner}/${info.repo}` : location.href}`,
     ]
       .filter(Boolean)
       .join("\n");
@@ -382,10 +390,73 @@
     return "";
   }
 
+  function repoFacts() {
+    const about = firstText([
+      '[data-testid="repository-description"]',
+      "p.f4.my-3",
+      ".BorderGrid-cell p.f4",
+      ".project-home-desc",
+      ".project-desc",
+    ]) || metaContent("og:description") || metaContent("description");
+    const stars = repoCount("star");
+    const forks = repoCount("fork");
+    const language = firstText(['[itemprop="programmingLanguage"]', '[data-testid="repository-language"]', ".repository-lang-stats .lang", ".project-language"]);
+    const topics = [...document.querySelectorAll("a.topic-tag, a[data-octo-click='topic_click'], .topic-tag")]
+      .map((node) => String(node.textContent || "").replace(/\s+/g, " ").trim())
+      .filter(Boolean)
+      .filter((item, index, all) => all.indexOf(item) === index)
+      .slice(0, 8);
+    return [
+      about ? `简介：${about}` : "",
+      stars ? `Star：${stars}` : "",
+      forks ? `Fork：${forks}` : "",
+      language ? `语言：${language}` : "",
+      topics.length ? `主题：${topics.join("、")}` : "",
+    ].filter(Boolean);
+  }
+
+  function repoCount(kind) {
+    const counter = document.querySelector(kind === "star" ? "#repo-stars-counter-star" : "#repo-network-counter");
+    const titled = String(counter?.getAttribute("title") || counter?.textContent || "").replace(/\s+/g, " ").trim();
+    if (titled) return titled;
+    const hrefPart = kind === "star" ? "/stargazers" : "/forks";
+    const link = [...document.querySelectorAll(`a[href$="${hrefPart}"], a[href*="${hrefPart}?"]`)].find((node) => node.textContent);
+    const labeled = String(link?.getAttribute("aria-label") || link?.getAttribute("title") || "").replace(/\s+/g, " ").trim();
+    if (labeled) return labeled;
+    const text = String(link?.textContent || "").replace(/\s+/g, " ").trim();
+    return text;
+  }
+
   function readmeText() {
     return cleanNodeText(
-      document.querySelector("#readme article, [data-testid='readme'] article, [data-testid='readme-content'], .readme-holder, .file-content .md, article.markdown-body, .markdown-body")
-    );
+      document.querySelector("#readme article, [data-testid='readme'] article, [data-testid='readme-content'], .readme-holder, .file-content .md, article.markdown-body")
+    ) || cleanNodeText(document.querySelector("#readme .markdown-body, [data-testid='readme'] .markdown-body"));
+  }
+
+  async function readRepoCoreReadme(info, sourceKind = "github") {
+    for (const url of repoReadmeRawUrls(info, sourceKind)) {
+      try {
+        const response = await fetch(url, { credentials: "include", signal: AbortSignal.timeout(8000) });
+        const type = response.headers.get("content-type") || "";
+        if (!response.ok || /text\/html|image\/|octet-stream/i.test(type)) continue;
+        const text = (await response.text()).trim();
+        if (text && !/^<!DOCTYPE html/i.test(text) && !text.includes("\u0000")) return text;
+      } catch {
+        // try the next README path
+      }
+    }
+    return "";
+  }
+
+  function repoReadmeRawUrls(info, sourceKind = "github") {
+    const names = ["README.md", "readme.md", "README.rst", "README"];
+    if (sourceKind === "gitlab") {
+      return names.map((name) => `https://gitlab.com/${info.owner}/${info.repo}/-/raw/HEAD/${name}`);
+    }
+    if (sourceKind === "gitee") {
+      return names.map((name) => `https://gitee.com/${info.owner}/${info.repo}/raw/master/${name}`);
+    }
+    return names.map((name) => `https://github.com/${info.owner}/${info.repo}/raw/HEAD/${name}`);
   }
 
   function issueTitle() {
@@ -471,10 +542,17 @@
       }
       body = selection || (await readGithubFile(info, sourceKind));
     } else if (info.kind === "issue" || info.kind === "pr" || info.kind === "discussion") {
-      pageKind = info.kind === "pr" ? `${sourceKind}-pr` : info.kind === "discussion" ? `${sourceKind}-discussion` : `${sourceKind}-issue`;
-      await waitFor(() => issueTitle() || issueBody());
-      title = issueTitle() || title;
-      body = selection || issueBody();
+      const readme = await readRepoCoreReadme(info, sourceKind);
+      if (readme) {
+        pageKind = `${sourceKind}-readme`;
+        title = `${info.owner}/${info.repo}`;
+        body = readme;
+      } else {
+        pageKind = info.kind === "pr" ? `${sourceKind}-pr` : info.kind === "discussion" ? `${sourceKind}-discussion` : `${sourceKind}-issue`;
+        await waitFor(() => issueTitle() || issueBody());
+        title = issueTitle() || title;
+        body = selection || issueBody();
+      }
     } else if (info.kind === "release") {
       pageKind = `${sourceKind}-release`;
       await waitFor(() => releaseNotes());
@@ -499,7 +577,7 @@
       handle: info.repo,
       body,
       selection,
-      extra: [`仓库：${info.owner}/${info.repo}`, info.path ? `文件：${info.path}` : "", info.number ? `编号：#${info.number}` : ""],
+      extra: [`仓库：${info.owner}/${info.repo}`, ...repoFacts(), info.path ? `文件：${info.path}` : "", String(pageKind).endsWith("-readme") ? "" : info.number ? `编号：#${info.number}` : ""],
       emptyReason: "没有读到可用的 README、文件或讨论正文。",
     });
   }

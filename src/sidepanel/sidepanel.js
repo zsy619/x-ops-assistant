@@ -12,6 +12,8 @@ import {
   xImageSpec,
 } from "../lib/image-prompt.js";
 import { buildMessages } from "../lib/prompts.js";
+import { DEFAULT_STYLE, STYLE_PRESETS, styleHint } from "../lib/styles.js";
+import { auditDraft, auditSummary } from "../lib/style-audit.js";
 import { isReadableSourceUrl, sourceOriginPattern } from "../lib/source.js";
 import { originFromBaseUrl } from "../lib/storage.js";
 import { buildSearchQuery, parseReplyDrafts, parseSearchKeywords, xWeightedLength } from "../lib/drafts.js";
@@ -223,6 +225,10 @@ const els = {
   instruction: document.getElementById("instruction"),
   language: document.getElementById("language"),
   tone: document.getElementById("tone"),
+  style: document.getElementById("style"),
+  styleHint: document.getElementById("styleHint"),
+  styleAuditBtn: document.getElementById("styleAuditBtn"),
+  styleAuditList: document.getElementById("styleAuditList"),
   replyCount: document.getElementById("replyCount"),
   replyList: document.getElementById("replyList"),
   genReplyBtn: document.getElementById("genReplyBtn"),
@@ -590,6 +596,7 @@ function bindPreview() {
   els.instruction.addEventListener("change", persistWritingPrefs);
   els.language.addEventListener("change", persistWritingPrefs);
   els.tone.addEventListener("change", persistWritingPrefs);
+  bindStyleUi();
   showVersion();
 }
 
@@ -622,6 +629,7 @@ function bindEvents() {
   els.instruction.addEventListener("change", () => runSafe(persistWritingPrefs));
   els.language.addEventListener("change", () => runSafe(persistWritingPrefs));
   els.tone.addEventListener("change", () => runSafe(persistWritingPrefs));
+  bindStyleUi();
 }
 
 function bindWorkspace() {
@@ -1117,7 +1125,7 @@ function applyTheme(mode) {
 }
 
 function showVersion() {
-  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.20.2";
+  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.25.0";
   if (els.appVersion) els.appVersion.textContent = `v${version}`;
 }
 
@@ -1363,10 +1371,67 @@ function updateViewChrome(view) {
     : "生成结果会出现在这里。你可以改完再发送。";
 }
 
+let styleUiBound = false;
+
+function bindStyleUi() {
+  if (styleUiBound) return;
+  styleUiBound = true;
+  els.style?.addEventListener("change", () => {
+    renderStyleHint();
+    runSafe(persistWritingPrefs);
+  });
+  els.styleAuditBtn?.addEventListener("click", () => renderStyleAudit());
+  els.output?.addEventListener("input", clearStyleAudit);
+}
+
+function renderStyleHint() {
+  if (!els.styleHint) return;
+  els.styleHint.textContent = styleHint(els.style?.value || DEFAULT_STYLE);
+}
+
+function selectStyle(id) {
+  if (!els.style || !STYLE_PRESETS[id]) return;
+  els.style.value = id;
+  renderStyleHint();
+  clearStyleAudit();
+  runSafe(persistWritingPrefs);
+}
+
+function clearStyleAudit() {
+  if (els.styleAuditList) {
+    els.styleAuditList.hidden = true;
+    els.styleAuditList.replaceChildren();
+  }
+}
+
+function renderStyleAudit() {
+  if (!els.styleAuditList) return;
+  const text = els.output?.value.trim() || "";
+  const result = auditDraft(text, els.style?.value || DEFAULT_STYLE);
+
+  els.styleAuditList.replaceChildren();
+  const head = document.createElement("li");
+  head.className = "head";
+  head.textContent = result.empty ? "还没有草稿可以自检。" : `${auditSummary(result)}（命中率 ${result.score}%）`;
+  els.styleAuditList.append(head);
+
+  for (const item of result.checks) {
+    const row = document.createElement("li");
+    row.className = item.ok ? "ok" : "fail";
+    row.textContent = `${item.ok ? "✓" : "✗"} ${item.label}${item.detail ? `：${item.detail}` : ""}`;
+    els.styleAuditList.append(row);
+  }
+
+  els.styleAuditList.hidden = false;
+  setHint(result.empty ? "先生成或粘贴一段草稿，再点体例自检。" : "自检只校验体例硬指标，不代表内容质量。");
+}
+
 async function refreshSettings() {
   const settings = await send("GET_SETTINGS");
   els.language.value = settings.language || "zh";
   els.tone.value = settings.tone || "builder";
+  els.style.value = STYLE_PRESETS[settings.style] ? settings.style : DEFAULT_STYLE;
+  renderStyleHint();
   postLimit = Number(settings.postLimit) === 25000 ? 25000 : 280;
   if (typeof settings.instruction === "string") els.instruction.value = settings.instruction;
   fillVoicePresetSelect(settings.voicePresets || []);
@@ -1385,6 +1450,8 @@ function loadPreviewPrefs() {
     const prefs = JSON.parse(localStorage.getItem(PREFS_KEY) || "{}");
     if (prefs.language) els.language.value = prefs.language;
     if (prefs.tone) els.tone.value = prefs.tone;
+    if (prefs.style && els.style && STYLE_PRESETS[prefs.style]) els.style.value = prefs.style;
+    renderStyleHint();
     if (prefs.instruction) els.instruction.value = prefs.instruction;
   } catch {
     // ignore broken preview prefs
@@ -1395,6 +1462,7 @@ async function persistWritingPrefs() {
   const payload = {
     language: els.language.value,
     tone: els.tone.value,
+    style: els.style?.value || DEFAULT_STYLE,
     instruction: els.instruction.value.trim(),
   };
   if (previewMode) {
@@ -1605,6 +1673,10 @@ function syncButtonGroups() {
       button.dataset.edge = edge;
     });
   });
+}
+
+function repoSourceUsesLinkCard(context = currentContext) {
+  return ["github", "gitlab", "gitee"].includes(context?.sourceKind);
 }
 
 function isXSource(context = currentContext) {
@@ -2005,7 +2077,7 @@ async function generate(action) {
       els.output.value = draftText;
       updateCharCount();
       if (action === "recreate") {
-        if (selectedImageCount() === 0) {
+        if (selectedImageCount() === 0 || repoSourceUsesLinkCard(generationContext)) {
           renderDraftImages(null);
         } else if (classifyImageIntent(draftText, generationContext).intent === "proof") {
           renderDraftImages(null);
@@ -2037,7 +2109,7 @@ async function generate(action) {
             needsRealProof: classifyImageIntent(draftText, activeGenerationContext() || {}).intent === "proof",
           })
         : null;
-      const sourceNote = sourceCheck?.issues.find((item) => item.includes("来源链接") || item.includes("开源地址") || item.includes("清单体") || item.includes("原文地址"));
+      const sourceNote = sourceCheck?.issues.find((item) => item.includes("来源链接") || item.includes("开源地址") || item.includes("仓库链接") || item.includes("仓库卡片") || item.includes("原文地址"));
       setHint(
         [
           action === "analyze"
@@ -2045,13 +2117,15 @@ async function generate(action) {
             : action === "keywords"
               ? "已用 AI 生成搜索标签。可多选后组合查询。"
               : action === "recreate"
-                ? selectedImageCount() === 0
-                  ? isXSource()
-                    ? "二创草稿已生成。当前设置为不配图。"
-                    : "已改写成 X 草稿。当前设置为不配图。"
-                  : isXSource()
-                    ? "二创草稿和配图已生成。填入或发送时会把配图插入发帖框。"
-                    : "已改写成 X 草稿，并生成配图。填入或发送时会把配图插入发帖框。"
+                ? repoSourceUsesLinkCard(generationContext)
+                  ? "已改写成 X 草稿。仓库链接发出后，X 会自动解析成仓库卡片，所以这次没有配图。需要配图时再点「重配图」。"
+                  : selectedImageCount() === 0
+                    ? isXSource()
+                      ? "二创草稿已生成。当前设置为不配图。"
+                      : "已改写成 X 草稿。当前设置为不配图。"
+                    : isXSource()
+                      ? "二创草稿和配图已生成。填入或发送时会把配图插入发帖框。"
+                      : "已改写成 X 草稿，并生成配图。填入或发送时会把配图插入发帖框。"
                 : "草稿已生成。确认后再填入或发送。",
           sourceNote || "",
         ]
@@ -2166,6 +2240,7 @@ function snapshotGenerationContext() {
     instruction: els.instruction?.value.trim() || "",
     language: els.language?.value || "",
     tone: els.tone?.value || "",
+    style: els.style?.value || DEFAULT_STYLE,
     draft: els.output?.value.trim() || "",
   };
   return lockedGenerationContext;
@@ -2195,6 +2270,8 @@ function setFormLocked(locked) {
   if (els.instruction) els.instruction.readOnly = locked;
   if (els.language) els.language.disabled = locked;
   if (els.tone) els.tone.disabled = locked;
+  if (els.style) els.style.disabled = locked;
+  if (els.styleAuditBtn) els.styleAuditBtn.disabled = locked;
 }
 
 function setGenerationBusyLabel(label) {
@@ -4479,7 +4556,7 @@ function toBulletList(text) {
   const lines = String(text || "").split("\n").map((line) => line.trim()).filter(Boolean);
   if (lines.length < 2) return String(text || "");
   const [first, ...rest] = lines;
-  const footer = /^(开源地址|项目地址|Source|Project)[:：]/.test(rest.at(-1) || "") ? rest.pop() : "";
+  const footer = /^(开源地址|项目地址|GitHub|GitLab|Gitee|Source|Project|链接)[:：]/.test(rest.at(-1) || "") ? rest.pop() : "";
   const bullets = rest.map((line) => (/^[-•*]\s+/.test(line) ? line : `- ${line}`));
   return [first, "", ...bullets, footer ? `\n${footer}` : ""].filter((line, index, all) => line || all[index - 1]).join("\n").trim();
 }
@@ -4542,7 +4619,7 @@ async function compressImageSrc(src, spec) {
 
 async function exportFullBackup() {
   const payload = previewMode ? {} : await send("EXPORT_BACKUP");
-  payload.version = globalThis.chrome?.runtime?.getManifest?.().version || "0.20.2";
+  payload.version = globalThis.chrome?.runtime?.getManifest?.().version || "0.25.0";
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");

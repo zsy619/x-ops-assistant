@@ -193,9 +193,15 @@ export function draftLengthAdvice(text, postLimit = 280) {
 
 export function sourceFooterLabel(context = {}) {
   const kind = context.sourceKind || "";
-  if (["github", "gitlab", "gitee"].includes(kind)) return context.language === "en" ? "Source" : "开源地址";
+  if (kind === "gitlab") return "GitLab";
+  if (kind === "gitee") return "Gitee";
+  if (kind === "github") return "GitHub";
   if (["npm", "pypi", "huggingface"].includes(kind)) return context.language === "en" ? "Project" : "项目地址";
   return "";
+}
+
+export function repoLinkCardKinds() {
+  return ["github", "gitlab", "gitee"];
 }
 
 export function ensureGithubTweetDraft(text, context = {}) {
@@ -209,22 +215,49 @@ export function ensureSourceTweetDraft(text, context = {}) {
   const raw = String(context.tweetUrl || context.url || "").trim();
   const url = sourceHomeUrl(raw, kind) || raw;
   if (!url) return String(text || "").trim();
-  const label = sourceFooterLabel(context) || "开源地址";
+  const repoKind = ["github", "gitlab", "gitee"].includes(kind);
+  const label = sourceFooterLabel(context) || (repoKind ? "GitHub" : "项目地址");
   const footer = `${label}：${url}`;
   let draft = String(text || "")
     .replace(/^```(?:[\w-]+)?\s*/, "")
     .replace(/\s*```$/, "")
     .trim();
   const kept = [];
+  const bare = url.replace(/^https?:\/\//, "").replace(/\/$/, "");
   for (const line of draft.split("\n")) {
-    const trimmed = line.trim();
-    if (/^(开源地址|项目地址|Source|Project)[:：]/.test(trimmed)) continue;
-    if (trimmed === url || trimmed === `${url}/` || trimmed === url.replace(/^https?:\/\//, "")) continue;
+    const trimmed = line.trim().replace(/^\p{Extended_Pictographic}\uFE0F?\s*/u, "");
+    if (/^(开源地址|项目地址|Source|Project|GitHub|GitLab|Gitee|链接)[:：]/.test(trimmed)) continue;
+    if (trimmed === url || trimmed === `${url}/` || trimmed === bare || trimmed === `${bare}/`) continue;
+    if (repoKind && /(?:github|gitlab|gitee)\.com\/\S*(?:\.\.\.|…)/i.test(trimmed)) continue;
     kept.push(line);
   }
-  draft = decorateListEmoji(kept.join("\n").replace(/\n{3,}/g, "\n\n").trim(), kind);
-  const markedFooter = /^🔗/.test(footer) ? footer : `🔗 ${footer}`;
+  draft = kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  if (repoKind) draft = sanitizeRepoTweetVoice(draft, context);
+  if (!repoKind) draft = decorateListEmoji(draft, kind);
+  const markedFooter = repoKind ? footer : /^🔗/.test(footer) ? footer : `🔗 ${footer}`;
   return draft ? `${draft}\n\n${markedFooter}` : markedFooter;
+}
+
+export function sanitizeRepoTweetVoice(text, context = {}) {
+  const repo = String(context.handle || "").trim() || repoNameFromUrl(context.tweetUrl || context.url || "");
+  const project = repo || "这个项目";
+  return String(text || "")
+    .replace(/材料称|材料显示|材料指出|材料提到|材料写道|根据材料[，,：:]?|据材料[，,：:]?|材料里|材料中/g, "")
+    .replace(/页面显示|页面称|原文提到|原文称|README\s*写道|README\s*称/gi, "")
+    .replace(/我的开源项目|本人的仓库|本人仓库|我的仓库|我做的仓库/g, project)
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/^[，,：:\s]+/gm, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function repoNameFromUrl(url = "") {
+  try {
+    const parts = new URL(url).pathname.split("/").filter(Boolean);
+    return parts[1] || "";
+  } catch {
+    return "";
+  }
 }
 
 export function decorateListEmoji(text, sourceKind = "github") {
@@ -351,16 +384,28 @@ export function localPublishCheck(text, context = {}) {
   const homeUrl = footerKinds.includes(context.sourceKind) ? sourceHomeUrl(sourceUrl, context.sourceKind) || sourceUrl : "";
   if (draft && footerKinds.includes(context.sourceKind)) {
     const last = draft.split("\n").map((line) => line.trim()).filter(Boolean).at(-1) || "";
-    const label = repoKinds.includes(context.sourceKind) ? "开源地址" : "项目地址";
-    if (!/^(?:\p{Extended_Pictographic}\uFE0F?\s*)?(?:开源地址|项目地址|Source|Project)[:：]\s*\S+/u.test(last) || (homeUrl && !draftKeepsSource(last, homeUrl))) {
-      issues.push(`${({ github: "GitHub", gitlab: "GitLab", gitee: "Gitee", npm: "npm", pypi: "PyPI", huggingface: "Hugging Face" }[context.sourceKind] || "当前")}草稿最后一行必须写成「${label}：」加来源链接。`);
-    }
-    if (repoKinds.includes(context.sourceKind) && !/(?:^|\n)\s*[-•*]\s+\S/.test(draft)) {
-      issues.push("仓库草稿中间最好用清单体列出提取到的要点。");
-    }
+    const label = repoKinds.includes(context.sourceKind) ? sourceFooterLabel(context) || "GitHub" : "项目地址";
     if (repoKinds.includes(context.sourceKind)) {
-      const coverage = sourceCoverageIssue(draft, context.tweetText || context.pageText || "");
-      if (coverage) issues.push(coverage);
+      if (homeUrl && !draftKeepsSource(draft, homeUrl)) {
+        issues.push(`${({ github: "GitHub", gitlab: "GitLab", gitee: "Gitee" }[context.sourceKind] || "当前")}草稿需要保留完整仓库链接，X 会据此自动解析出仓库卡片。`);
+      } else if (
+        !/^(?:GitHub|GitLab|Gitee|开源地址|链接)[:：]\s*https?:\/\/\S+/i.test(last)
+        && !(homeUrl && draftKeepsSource(last, homeUrl))
+        && !(homeUrl && draftKeepsSource(draft, homeUrl) && /^#[\p{L}\p{N}_]+(?:\s+#[\p{L}\p{N}_]+)*$/u.test(last))
+      ) {
+        issues.push(`${({ github: "GitHub", gitlab: "GitLab", gitee: "Gitee" }[context.sourceKind] || "当前")}草稿最后一行应写成「${label}：」加完整仓库链接，方便 X 解析出仓库卡片。`);
+      }
+      if (/(?:github|gitlab|gitee)\.com\/\S*(?:\.\.\.|…)/i.test(draft)) {
+        issues.push("仓库链接被截断了。请写成完整地址，X 才能解析出仓库卡片。");
+      }
+      if (/材料称|材料显示|根据材料|我的仓库|我的开源项目/.test(draft)) {
+        issues.push("仓库推文里还有「材料称」「我的仓库」这类转述，建议改成直接陈述项目。");
+      }
+      if (/\bIssues?\b|议题|合并请求|Discussion|讨论区/.test(draft) && !/issue tracker|议题追踪/i.test(context.tweetText || "")) {
+        issues.push("仓库推文写到了 Issue 或讨论，建议只保留项目本身的核心内容。");
+      }
+    } else if (!/^(?:\p{Extended_Pictographic}\uFE0F?\s*)?(?:开源地址|项目地址|Source|Project)[:：]\s*\S+/u.test(last) || (homeUrl && !draftKeepsSource(last, homeUrl))) {
+      issues.push(`${({ npm: "npm", pypi: "PyPI", huggingface: "Hugging Face" }[context.sourceKind] || "当前")}草稿最后一行必须写成「${label}：」加来源链接。`);
     }
   } else if (draft && context.sourceKind === "wechat") {
     if (/mp\.weixin\.qq\.com/i.test(draft)) {
@@ -373,7 +418,7 @@ export function localPublishCheck(text, context = {}) {
   if (replyHit) issues.push("和已有评论高度重复。");
   if (entities.urls.length > 2) issues.push("链接偏多，可能影响阅读。");
   if (entities.mentions.length > 4) issues.push("提及账号偏多。");
-  if (entities.hashtags.length > 3) issues.push("话题偏多，搜索噪音会变大。");
+  if (entities.hashtags.length > 4) issues.push("话题偏多，搜索噪音会变大。");
   if (PHISHING_HINTS.some((word) => draft.includes(word))) {
     issues.push("出现常见诱导话术，发布前请再核对是否会被当成诈骗。");
   }
@@ -392,7 +437,7 @@ export function localPublishCheck(text, context = {}) {
     issues.push("草稿像带货或合作内容，请补利益披露。");
   }
   const sourceFooterOnly = footerKinds.includes(context.sourceKind)
-    && /(?:^|\n)\s*(?:\p{Extended_Pictographic}\uFE0F?\s*)?(?:开源地址|项目地址|Source|Project)[:：]\s*\S+\s*$/u.test(draft)
+    && /(?:^|\n)\s*(?:\p{Extended_Pictographic}\uFE0F?\s*)?(?:开源地址|项目地址|GitHub|GitLab|Gitee|Source|Project|链接)[:：]\s*\S+\s*$/u.test(draft)
     && entities.urls.length <= 1;
   const keepsRequiredSource = context.sourceKind && context.sourceKind !== "x" && sourceUrl && draftKeepsSource(draft, homeUrl || sourceUrl);
   if (entities.urls.length && draft.length > 40 && !sourceFooterOnly && !keepsRequiredSource) {
@@ -406,7 +451,10 @@ export function localPublishCheck(text, context = {}) {
     }
   }
   if (draft.length > 80) {
-    issues.push(...reusableStructureNotes(draft).filter((item) => !item.includes("已有可复用结构")));
+    const structureNotes = reusableStructureNotes(draft).filter((item) => !item.includes("已有可复用结构"));
+    issues.push(...(repoKinds.includes(context.sourceKind)
+      ? structureNotes.filter((item) => !item.includes("步骤、清单或对比"))
+      : structureNotes));
   }
   if (context.mediaCount && !(context.mediaAlt || []).some(Boolean)) {
     issues.push("当前帖有媒体，但没有读到替代文本。自己发图时请补图片说明。");
@@ -429,7 +477,7 @@ export function localPublishCheck(text, context = {}) {
     }
   }
   issues.push(...length.advice);
-  if (draft.length > 120 && !/(开源地址|项目地址|来源|下一步|可以先|建议先)[:：]?/.test(draft) && !CTA_WORDS.some((word) => draft.includes(word))) {
+  if (draft.length > 120 && !/(开源地址|项目地址|GitHub|GitLab|Gitee|来源|下一步|可以先|建议先)[:：]?/.test(draft) && !CTA_WORDS.some((word) => draft.includes(word))) {
     issues.push("长草稿可以补一个可核对的下一步，例如来源或先看哪一段。");
   }
   if (context.sensitive) issues.push("当前帖有敏感媒体标记，评论或引用前先确认是否适合公开讨论。");
@@ -472,7 +520,7 @@ export function sourceCoverageIssue(draft = "", source = "") {
 
 export function publishFixFor(issue = "") {
   if (/公众号草稿尽量不要带原文地址/.test(issue)) return { issue, action: "strip-wechat-url" };
-  if (/开源地址|项目地址|来源链接/.test(issue)) return { issue, action: "append-source" };
+  if (/开源地址|项目地址|来源链接|仓库链接|仓库卡片/.test(issue)) return { issue, action: "append-source" };
   if (/清单体|可能有遗漏/.test(issue)) return { issue, action: "need-list" };
   if (/外链可能打断/.test(issue)) return { issue, action: "split-link" };
   if (/真实截图/.test(issue)) return { issue, action: "need-real-image" };
