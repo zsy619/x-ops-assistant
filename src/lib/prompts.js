@@ -1,5 +1,6 @@
 import { aiFlavorPromptBlock } from "./ai-flavor.js";
 import { contentBuildPromptBlock, isRepoSource, repoHeadlineInstruction, repoHookInstruction, repoVariantInstruction } from "./content-build.js";
+import { replyInstruction, replyQualityPromptBlock } from "./reply-quality.js";
 import { formatSystemBlock, formatUserDirective } from "./formats.js";
 import { classifyImageIntent } from "./image-prompt.js";
 import { styleAppliesTo, styleSystemBlock, styleUserDirective } from "./styles.js";
@@ -39,7 +40,7 @@ export function buildMessages({ action, settings = {}, context, instruction }) {
       : `输出语言：${language}。语气：${tone}`,
     "不要诱导关注，不要写夸张营销词。",
     VOICE_ACTIONS.has(action) ? aiFlavorPromptBlock() : "",
-    VOICE_ACTIONS.has(action) ? contentBuildPromptBlock(context, settings) : "",
+    action === "reply" ? replyQualityPromptBlock({ ...context, instruction: instruction || context.instruction || "" }) : VOICE_ACTIONS.has(action) ? contentBuildPromptBlock(context, settings) : "",
     styleBlock,
     formatBlock,
     "不要自行截断正文。单条能说完就写一条；说不完就按推文线程来写，用 1/ 2/ 编号，每条单独成段。",
@@ -94,7 +95,7 @@ function actionInstruction(action, context = {}) {
     case "post":
       return "任务：根据当前页面材料写一条可发布的 X 帖子。先给一句钩子，再给一个具体判断，必要时附来源链接。不要按固定字数截断；一条说不完就改成线程。";
     case "reply":
-      return "任务：针对当前帖和已有评论写 3 条回复草稿。每条单独成段，用 1. 2. 3. 编号。每条开头必须且只能使用一个标签：【补充事实】【提问】【经验】。标签后直接写可发送的评论正文，正文中不要再写标签。每条都要有独立信息增量。不要复读原帖，也不要重复已有评论。";
+      return replyInstruction();
     case "quote":
       return "任务：写一条引用转发评语。先说明为什么值得转，再补一句你的判断。不要空转。";
     case "rewrite":

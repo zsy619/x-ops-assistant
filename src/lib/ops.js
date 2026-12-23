@@ -1,5 +1,6 @@
 import { aiFlavorHits } from "./ai-flavor.js";
 import { contentBuildNotes } from "./content-build.js";
+import { replyQualityNotes } from "./reply-quality.js";
 import { xWeightedLength } from "./drafts.js";
 import { githubOpenSourceUrl, sourceHomeUrl } from "./source.js";
 
@@ -484,6 +485,9 @@ export function localPublishCheck(text, context = {}) {
     if (!fresh.length && draft.length < 24) {
       issues.push("评论草稿信息增量偏低，建议补一个新事实、问题或经验。");
     }
+  }
+  if (context.replyDraft) {
+    issues.push(...replyQualityNotes(draft, context).slice(0, 3));
   }
   issues.push(...length.advice);
   if (draft.length > 120 && !/(开源地址|项目地址|GitHub|GitLab|Gitee|来源|下一步|可以先|建议先)[:：]?/.test(draft) && !CTA_WORDS.some((word) => draft.includes(word))) {
