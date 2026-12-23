@@ -122,7 +122,7 @@ assert(content.includes("readTweetText"), "content script joins every visible po
 assert(content.includes("readViews"), "content script reads views from the status timestamp row");
 assert(content.includes('data-article-part="body"'), "content script reads current X articles");
 assert(content.includes("collectContextWhenReady"), "refresh waits for post or article text");
-assert(content.includes('CONTENT_REV = "0.29.1"'), "content script reports the reader revision");
+assert(content.includes('CONTENT_REV = "0.29.2"'), "content script reports the reader revision");
 const sourceReader = readFileSync(new URL("../src/content/source-reader.js", import.meta.url), "utf8");
 assert(sourceReader.includes("#js_content"), "source reader reads WeChat article bodies");
 assert(sourceReader.includes("github-file") && sourceReader.includes("/raw/"), "source reader reads GitHub files");
@@ -133,7 +133,7 @@ assert(sourceReader.includes("readZhihuPage") && sourceReader.includes("readGene
 assert(sourceReader.includes("readVideoPage") && sourceReader.includes("没有读到字幕"), "video sources only use visible title, description, and captions");
 assert(sourceReader.includes("joinedText"), "video captions join every visible subtitle segment");
 assert(sourceReader.includes('meta[name="${property}"]'), "source reader reads both Open Graph and name metadata");
-assert(sourceReader.includes('CONTENT_REV = "0.29.1"'), "source reader reports the reader revision");
+assert(sourceReader.includes('CONTENT_REV = "0.29.2"'), "source reader reports the reader revision");
 assert(sourceReader.includes("startTracking"), "source reader follows in-page navigation");
 assert(sourceReader.includes("emitGeneration"), "source reader ignores stale page reads after navigation");
 assert(sourceReader.includes("请打开一篇掘金文章后再刷新"), "source reader rejects Juejin homepages");
@@ -211,7 +211,7 @@ assert(sidepanelCss.includes("min-height: 0"), "side panel scroll region can shr
 assert(sidepanelCss.includes("::-webkit-scrollbar"), "side panel shows a visible scrollbar");
 assert(sidepanelCss.includes("overflow-y: scroll"), "side panel keeps the scrollbar visible");
 assert(sidepanelHtml.indexOf('class="scroll"') < sidepanelHtml.indexOf('class="context-strip"'), "current post sits inside the page scroll region");
-assert(manifest.version === "0.29.1", "manifest version matches the reader revision");
+assert(manifest.version === "0.29.2", "manifest version matches the reader revision");
 assert(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version === manifest.version, "package version matches the manifest");
 assert(sidepanelHtml.includes(`v${manifest.version}`), "settings dialog shows the current version");
 assert(sidepanel.includes(`"${manifest.version}"`), "side panel falls back to the current version");
@@ -490,7 +490,7 @@ assert(sidepanelHtml.includes('id="copyImagePromptBtn"'), "failed image generati
 assert(sidepanelHtml.includes('id="toggleApiKeyBtn"'), "settings can reveal the API key");
 assert(sidepanelHtml.includes('id="clearLocalDataBtn"'), "library can clear local records without removing the API key");
 assert(content.includes("confirm-overwrite"), "fill asks before overwriting unsent composer text");
-assert(backupSummary({ version: "0.29.1", library: [1] }).includes("版本 0.29.1"), "backup summary shows the export version");
+assert(backupSummary({ version: "0.29.2", library: [1] }).includes("版本 0.29.2"), "backup summary shows the export version");
 assert(sidepanelHtml.includes('id="copyAnalysisBtn"'), "analysis can be copied from the analysis pane");
 assert(sidepanelHtml.includes('id="retryAttachBtn"'), "failed image inserts can be retried");
 assert(sidepanelHtml.includes('id="threadProgress"'), "thread drafts show fill progress");
@@ -678,7 +678,8 @@ assert(auditReplyQuality("感谢分享。", { tweetText: "先看评论再决定�
 assert(auditReplyQuality("先看评论再回复，关键是先对齐评论区已经补过的数据。", { tweetText: "把运营动作收回到当前帖：先看评论，再决定回什么、改什么、要不要收藏。", replies: [{ text: "如果评论区已经有人补充了数据，回复就不该再复读原帖。" }] }).checks.filter((item) => item.hard && !item.ok).length === 0, "a specific reply that adds a condition passes the hard reply checks");
 assert(sidepanelHtml.includes('id="replyAuditBtn"') && sidepanelHtml.includes('id="replyAuditList"'), "side panel can audit reply drafts");
 assert((sidepanelHtml.match(/评论自检/g) || []).length === 1, "reply audit appears once in the side panel");
-assert(!sidepanelHtml.includes("replyAuditBtnBar") && !sidepanelHtml.includes("replyAuditListBar"), "reply audit is not duplicated in the replies pane");
+assert(sidepanelHtml.indexOf('id="replyAuditBtn"') < sidepanelHtml.indexOf('id="pane-similar"') && sidepanelHtml.indexOf('id="replyAuditList"') < sidepanelHtml.indexOf('id="pane-similar"'), "reply audit stays in the replies pane");
+assert(sidepanelHtml.indexOf('id="styleAuditBtn"') < sidepanelHtml.indexOf('id="contentBuildAuditBtn"') && !sidepanelHtml.slice(sidepanelHtml.indexOf('aria-label="草稿工具"'), sidepanelHtml.indexOf('id="publishGroup"')).includes("评论自检"), "draft tools do not include the reply audit button");
 assert(auditReplyQuality("", { tweetText: "先看评论" }).empty === true && auditReplyQuality("", { tweetText: "先看评论" }).checks.length === 0, "empty reply audit does not list every check as failed");
 assert(readFileSync(new URL("../docs/reply-quality.md", import.meta.url), "utf8").includes("对话潜力"), "reply-quality notes describe the conversation dimension");
 

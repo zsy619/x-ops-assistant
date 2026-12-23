@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "X 运营助手",
-  "version": "0.29.1",
+  "version": "0.29.2",
   "minimum_chrome_version": "114",
   "description": "右侧栏跟踪当前帖和评论，调用大模型做评论、改写、分析、二次创作，并搜索同类帖。发送和收藏都由你确认后执行。",
   "icons": {

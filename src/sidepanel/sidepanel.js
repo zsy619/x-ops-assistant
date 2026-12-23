@@ -1118,7 +1118,7 @@ function applyTheme(mode) {
 }
 
 function showVersion() {
-  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.29.1";
+  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.29.2";
   if (els.appVersion) els.appVersion.textContent = `v${version}`;
 }
 
@@ -4783,7 +4783,7 @@ async function compressImageSrc(src, spec) {
 
 async function exportFullBackup() {
   const payload = previewMode ? {} : await send("EXPORT_BACKUP");
-  payload.version = globalThis.chrome?.runtime?.getManifest?.().version || "0.29.1";
+  payload.version = globalThis.chrome?.runtime?.getManifest?.().version || "0.29.2";
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
