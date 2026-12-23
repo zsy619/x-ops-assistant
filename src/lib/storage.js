@@ -1,4 +1,5 @@
 import { DEFAULT_SETTINGS } from "./defaults.js";
+import { migrateWritingSelection } from "./formats.js";
 
 const SETTINGS_KEY = "xops.settings";
 const LIBRARY_KEY = "xops.library";
@@ -12,12 +13,14 @@ const LAST_POST_KEY = "xops.lastPostAt";
 
 export async function loadSettings() {
   const data = await chrome.storage.local.get(SETTINGS_KEY);
-  return { ...DEFAULT_SETTINGS, ...(data[SETTINGS_KEY] || {}) };
+  const saved = data[SETTINGS_KEY] || {};
+  return { ...DEFAULT_SETTINGS, ...saved, ...migrateWritingSelection(saved) };
 }
 
 export async function saveSettings(partial) {
   const current = await loadSettings();
-  const next = { ...current, ...partial };
+  const merged = { ...current, ...partial };
+  const next = { ...merged, ...migrateWritingSelection(merged) };
   await chrome.storage.local.set({ [SETTINGS_KEY]: next });
   return next;
 }

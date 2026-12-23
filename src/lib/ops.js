@@ -1,3 +1,5 @@
+import { aiFlavorHits } from "./ai-flavor.js";
+import { contentBuildNotes } from "./content-build.js";
 import { xWeightedLength } from "./drafts.js";
 import { githubOpenSourceUrl, sourceHomeUrl } from "./source.js";
 
@@ -374,6 +376,10 @@ export function localPublishCheck(text, context = {}) {
   if (ABSOLUTE_WORDS.some((word) => draft.toLowerCase().includes(word))) {
     issues.push("出现绝对化措辞，建议改成可核实的判断。");
   }
+  const flavorHits = aiFlavorHits(draft);
+  if (flavorHits.length) {
+    issues.push(`草稿还有 AI 套话：${flavorHits.slice(0, 3).join("、")}。`);
+  }
   if (context.tweetText && overlapRatio(draft, context.tweetText) > 0.72) {
     issues.push(context.sourceKind && context.sourceKind !== "x" ? "和原材料高度重复，发出去会像洗稿。" : "和当前帖高度重复，发出去会像复读。");
   }
@@ -449,6 +455,9 @@ export function localPublishCheck(text, context = {}) {
     if (foldPreview(draft).mobileFold) {
       issues.push("手机折叠线大约在第 5 行。请确认工具、问题和判断出现在折叠前。");
     }
+  }
+  if (draft) {
+    issues.push(...contentBuildNotes(draft, context).slice(0, 4));
   }
   if (draft.length > 80) {
     const structureNotes = reusableStructureNotes(draft).filter((item) => !item.includes("已有可复用结构"));

@@ -11,9 +11,12 @@ import {
   parseImagePlan,
   xImageSpec,
 } from "../lib/image-prompt.js";
+import { stripAiFlavor } from "../lib/ai-flavor.js";
 import { buildMessages } from "../lib/prompts.js";
+import { DEFAULT_FORMAT, DEFAULT_FORMAT_GROUP, FORMAT_GROUPS, formatHint, formatItems, migrateWritingSelection, resolveFormatSelection } from "../lib/formats.js";
 import { DEFAULT_STYLE, STYLE_PRESETS, styleHint } from "../lib/styles.js";
 import { auditDraft, auditSummary } from "../lib/style-audit.js";
+import { auditContentBuild, contentBuildSummary, suggestHookTypes } from "../lib/content-build.js";
 import { isReadableSourceUrl, sourceOriginPattern } from "../lib/source.js";
 import { originFromBaseUrl } from "../lib/storage.js";
 import { buildSearchQuery, parseReplyDrafts, parseSearchKeywords, xWeightedLength } from "../lib/drafts.js";
@@ -93,6 +96,7 @@ const X_ONLY_BUTTON_IDS = [
 const PAGE_GATED_BUTTON_IDS = [
   "analyzeBtn",
   "recreateBtn",
+  "contentBuildBtn",
   "bookmarkBtn",
   "genReplyBtn",
   "keywordBtn",
@@ -190,6 +194,7 @@ const els = {
   saveSourceBtn: document.getElementById("saveSourceBtn"),
   analyzeBtn: document.getElementById("analyzeBtn"),
   recreateBtn: document.getElementById("recreateBtn"),
+  contentBuildBtn: document.getElementById("contentBuildBtn"),
   pipelineBtn: document.getElementById("pipelineBtn"),
   cancelGenerateBtn: document.getElementById("cancelGenerateBtn"),
   busyLockMeta: document.getElementById("busyLockMeta"),
@@ -226,8 +231,13 @@ const els = {
   language: document.getElementById("language"),
   tone: document.getElementById("tone"),
   style: document.getElementById("style"),
+  styleGroup: document.getElementById("styleGroup"),
   styleHint: document.getElementById("styleHint"),
   styleAuditBtn: document.getElementById("styleAuditBtn"),
+  contentAuditBtn: document.getElementById("contentAuditBtn"),
+  contentBuildAuditBtn: document.getElementById("contentBuildAuditBtn"),
+  contentBuildList: document.getElementById("contentBuildList"),
+  hookTypeChips: document.getElementById("hookTypeChips"),
   styleAuditList: document.getElementById("styleAuditList"),
   replyCount: document.getElementById("replyCount"),
   replyList: document.getElementById("replyList"),
@@ -573,6 +583,7 @@ function bindPreview() {
   els.language.addEventListener("change", persistWritingPrefs);
   els.tone.addEventListener("change", persistWritingPrefs);
   bindStyleUi();
+  bindWritingPrefsMemory();
   showVersion();
 }
 
@@ -606,6 +617,7 @@ function bindEvents() {
   els.language.addEventListener("change", () => runSafe(persistWritingPrefs));
   els.tone.addEventListener("change", () => runSafe(persistWritingPrefs));
   bindStyleUi();
+  bindWritingPrefsMemory();
 }
 
 function bindWorkspace() {
@@ -639,6 +651,7 @@ function bindWorkspace() {
   els.saveSourceBtn?.addEventListener("click", () => runSafe(saveCurrentMaterial));
   els.analyzeBtn.addEventListener("click", () => runSafe(() => generate("analyze")));
   els.recreateBtn.addEventListener("click", () => runSafe(() => generate("recreate")));
+  els.contentBuildBtn?.addEventListener("click", () => runSafe(generateContentBuildDraft));
   els.genReplyBtn.addEventListener("click", () => runSafe(() => generate("reply")));
   els.keywordBtn.addEventListener("click", () => runSafe(extractKeywords));
   els.searchBtn.addEventListener("click", () => runSafe(searchSimilar));
@@ -1101,7 +1114,7 @@ function applyTheme(mode) {
 }
 
 function showVersion() {
-  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.25.1";
+  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.28.0";
   if (els.appVersion) els.appVersion.textContent = `v${version}`;
 }
 
@@ -1352,23 +1365,88 @@ let styleUiBound = false;
 function bindStyleUi() {
   if (styleUiBound) return;
   styleUiBound = true;
-  els.style?.addEventListener("change", () => {
+  fillStyleGroups();
+  renderStyleDetail(DEFAULT_FORMAT_GROUP, DEFAULT_STYLE);
+  els.styleGroup?.addEventListener("change", () => {
+    renderStyleDetail(els.styleGroup.value, els.styleGroup.value === "voice" ? currentVoiceStyle() : "");
     renderStyleHint();
-    runSafe(persistWritingPrefs);
+    clearStyleAudit();
+    runSafe(() => persistWritingPrefs());
+  });
+  els.style?.addEventListener("change", () => {
+    if ((els.styleGroup?.value || DEFAULT_FORMAT_GROUP) === "voice") rememberVoiceStyle(els.style.value);
+    renderStyleHint();
+    clearStyleAudit();
+    runSafe(() => persistWritingPrefs());
   });
   els.styleAuditBtn?.addEventListener("click", () => renderStyleAudit());
+  els.contentAuditBtn?.addEventListener("click", () => renderContentBuildAudit());
+  els.contentBuildAuditBtn?.addEventListener("click", () => renderContentBuildAudit());
   els.output?.addEventListener("input", clearStyleAudit);
+}
+
+function fillStyleGroups() {
+  if (!els.styleGroup) return;
+  els.styleGroup.replaceChildren(
+    ...FORMAT_GROUPS.map((group) => {
+      const option = document.createElement("option");
+      option.value = group.id;
+      option.textContent = group.label;
+      return option;
+    })
+  );
+}
+
+function renderStyleDetail(groupId, selectedId) {
+  if (!els.style) return;
+  const items = formatItems(groupId);
+  els.style.replaceChildren(
+    ...items.map((item) => {
+      const option = document.createElement("option");
+      option.value = item.id;
+      option.textContent = item.label;
+      return option;
+    })
+  );
+  const next = items.some((item) => item.id === selectedId) ? selectedId : items[0]?.id || "";
+  if (next) els.style.value = next;
+}
+
+function currentVoiceStyle() {
+  const stored = els.styleGroup?.dataset.voice || "";
+  return STYLE_PRESETS[stored] ? stored : DEFAULT_STYLE;
+}
+
+function rememberVoiceStyle(id) {
+  if (!els.styleGroup || !STYLE_PRESETS[id]) return;
+  els.styleGroup.dataset.voice = id;
+}
+
+function currentStyleSelection() {
+  return resolveFormatSelection(
+    els.styleGroup?.value || DEFAULT_FORMAT_GROUP,
+    els.style?.value || DEFAULT_FORMAT,
+    currentVoiceStyle()
+  );
+}
+
+function applyStyleSelection(groupId, formatId, styleId) {
+  const selection = resolveFormatSelection(groupId, formatId, styleId);
+  rememberVoiceStyle(selection.styleId);
+  if (els.styleGroup) els.styleGroup.value = selection.groupId;
+  renderStyleDetail(selection.groupId, selection.groupId === "voice" ? selection.styleId : selection.formatId);
+  renderStyleHint();
 }
 
 function renderStyleHint() {
   if (!els.styleHint) return;
-  els.styleHint.textContent = styleHint(els.style?.value || DEFAULT_STYLE);
+  const selection = currentStyleSelection();
+  els.styleHint.textContent = formatHint(selection.groupId, selection.formatId, styleHint(selection.styleId));
 }
 
 function selectStyle(id) {
-  if (!els.style || !STYLE_PRESETS[id]) return;
-  els.style.value = id;
-  renderStyleHint();
+  if (!STYLE_PRESETS[id]) return;
+  applyStyleSelection("voice", id, id);
   clearStyleAudit();
   runSafe(persistWritingPrefs);
 }
@@ -1383,7 +1461,7 @@ function clearStyleAudit() {
 function renderStyleAudit() {
   if (!els.styleAuditList) return;
   const text = els.output?.value.trim() || "";
-  const result = auditDraft(text, els.style?.value || DEFAULT_STYLE);
+  const result = auditDraft(text, currentStyleSelection().styleId);
 
   els.styleAuditList.replaceChildren();
   const head = document.createElement("li");
@@ -1402,12 +1480,60 @@ function renderStyleAudit() {
   setHint(result.empty ? "先生成或粘贴一段草稿，再点体例自检。" : "自检只校验体例硬指标，不代表内容质量。");
 }
 
+async function generateContentBuildDraft() {
+  document.body.dataset.contentBuild = "1";
+  if (repoSourceUsesLinkCard()) applyStyleSelection("scene", "scene-repo", currentVoiceStyle());
+  else applyStyleSelection("scene", "scene-tool", currentVoiceStyle());
+  await persistWritingPrefs();
+  await generate("recreate");
+  renderContentBuildAudit();
+  delete document.body.dataset.contentBuild;
+}
+
+function renderHookTypeChips(context = currentContext) {
+  if (!els.hookTypeChips) return;
+  const hooks = suggestHookTypes(context?.tweetText || context?.pageText || "", context || {});
+  els.hookTypeChips.hidden = !hooks.length;
+  els.hookTypeChips.replaceChildren(
+    ...hooks.map((hook) =>
+      makeButton(hook.label, "tonal", () => {
+        if (els.instruction) {
+          const prefix = `首行用「${hook.label}」：${hook.hint}。`;
+          els.instruction.value = els.instruction.value.includes(prefix) ? els.instruction.value : `${prefix}${els.instruction.value}`.trim();
+        }
+        setHint(`已记下钩子类型：${hook.label}。点「内容构建出稿」会按这 50 条来写。`);
+      })
+    )
+  );
+}
+
+function renderContentBuildAudit() {
+  if (!els.contentBuildList) return;
+  const text = els.output?.value.trim() || "";
+  const result = auditContentBuild(text, currentContext || {});
+  els.contentBuildList.replaceChildren();
+  const head = document.createElement("li");
+  head.className = "head";
+  head.textContent = result.empty ? "还没有草稿可以做内容构建自检。" : `${contentBuildSummary(result)}（命中率 ${result.score}%）`;
+  els.contentBuildList.append(head);
+  for (const item of result.checks) {
+    const row = document.createElement("li");
+    row.className = item.skipped ? "guide" : item.ok ? "ok" : "fail";
+    const mark = item.skipped ? "·" : item.ok ? "✓" : "✗";
+    row.textContent = `${mark} ${item.id}. ${item.label}${item.detail && !item.ok ? `：${item.detail}` : item.skipped ? "：生成时约束" : ""}`;
+    els.contentBuildList.append(row);
+  }
+  els.contentBuildList.hidden = false;
+  setHint(result.empty ? "先生成或粘贴一段草稿，再点内容自检。" : "内容自检按 50 条构建规则核对硬指标，生成约束会在出稿时写入提示词。");
+}
+
 async function refreshSettings() {
   const settings = await send("GET_SETTINGS");
   els.language.value = settings.language || "zh";
   els.tone.value = settings.tone || "builder";
-  els.style.value = STYLE_PRESETS[settings.style] ? settings.style : DEFAULT_STYLE;
-  renderStyleHint();
+  const remembered = migrateWritingSelection(settings);
+  applyStyleSelection(remembered.formatGroup, remembered.format, remembered.style);
+
   postLimit = Number(settings.postLimit) === 25000 ? 25000 : 280;
   if (typeof settings.instruction === "string") els.instruction.value = settings.instruction;
   fillVoicePresetSelect(settings.voicePresets || []);
@@ -1426,21 +1552,39 @@ function loadPreviewPrefs() {
     const prefs = JSON.parse(localStorage.getItem(PREFS_KEY) || "{}");
     if (prefs.language) els.language.value = prefs.language;
     if (prefs.tone) els.tone.value = prefs.tone;
-    if (prefs.style && els.style && STYLE_PRESETS[prefs.style]) els.style.value = prefs.style;
-    renderStyleHint();
+    const remembered = migrateWritingSelection(prefs);
+    applyStyleSelection(remembered.formatGroup, remembered.format, remembered.style);
+
     if (prefs.instruction) els.instruction.value = prefs.instruction;
   } catch {
     // ignore broken preview prefs
   }
 }
 
-async function persistWritingPrefs() {
-  const payload = {
+function currentWritingPrefs() {
+  const selection = currentStyleSelection();
+  return {
     language: els.language.value,
     tone: els.tone.value,
-    style: els.style?.value || DEFAULT_STYLE,
+    style: selection.styleId,
+    formatGroup: selection.groupId,
+    format: selection.formatId,
     instruction: els.instruction.value.trim(),
   };
+}
+
+function bindWritingPrefsMemory() {
+  const remember = () => {
+    persistWritingPrefs().catch(() => {});
+  };
+  window.addEventListener("pagehide", remember);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") remember();
+  });
+}
+
+async function persistWritingPrefs() {
+  const payload = currentWritingPrefs();
   if (previewMode) {
     localStorage.setItem(PREFS_KEY, JSON.stringify(payload));
     return;
@@ -1718,6 +1862,7 @@ function renderContext(context) {
   els.bookmarkBtn.hidden = !isXSource(context);
   if (els.saveSourceBtn) els.saveSourceBtn.hidden = false;
   if (els.recreateBtn) els.recreateBtn.textContent = isXSource(context) ? "二创" : "改写成 X";
+  renderHookTypeChips(context);
   syncButtonGroups();
   const repliesTab = document.querySelector('#tabBar button[data-tab="replies"]');
   if (repliesTab) {
@@ -2052,6 +2197,7 @@ async function generate(action) {
     } else {
       els.output.value = draftText;
       updateCharCount();
+      if (document.body.dataset.contentBuild === "1") renderContentBuildAudit();
       if (action === "recreate") {
         if (selectedImageCount() === 0 || repoSourceUsesLinkCard(generationContext)) {
           renderDraftImages(null);
@@ -2154,7 +2300,7 @@ function applyPreviewGenerate(action) {
     post: "侧栏里先跟踪当前帖，再决定要不要下场评论。",
     check: "可以发。建议补一个具体动作，避免只重复原帖观点。",
     analyze: "这条帖在讲工作流：先读现场，再决定互动。评论区已经在补充方法，回复时应避免复读。",
-    recreate: "判断这条消息，别先看口号，先看证据链。\n\n目前流传的是微信群截图，且有评论指出原图不完整。群聊里关于 JEPA、论文名和参数吊打的说法，都只能算待证。",
+    recreate: "判断这条消息，别先看口号，先看证据链。\n\n目前流传的是微信群截图，且有评论指出原图不完整。群聊里关于 JEPA、论文名和参数吊打的说法，都只能算待证。\n\n先看评论，再决定回什么。",
     translate: "Bring the ops action back to the current post: read comments first, then decide what to reply, rewrite, or bookmark.",
     hook: "先看评论，再决定回不回。\n同类帖不是刷出来的，是搜出来的。",
     headlines: "运营动作要收回当前帖。\n先读现场，再决定下场。",
@@ -2178,6 +2324,7 @@ function applyPreviewGenerate(action) {
   } else {
     els.output.value = samples[action] || samples.rewrite;
     updateCharCount();
+    if (document.body.dataset.contentBuild === "1") renderContentBuildAudit();
     if (action === "recreate") {
       if (selectedImageCount() === 0) renderDraftImages(null);
       else renderDraftImages(previewDraftImages(els.output.value));
@@ -2216,7 +2363,9 @@ function snapshotGenerationContext() {
     instruction: els.instruction?.value.trim() || "",
     language: els.language?.value || "",
     tone: els.tone?.value || "",
-    style: els.style?.value || DEFAULT_STYLE,
+    style: currentWritingPrefs().style,
+    formatGroup: currentWritingPrefs().formatGroup,
+    format: currentWritingPrefs().format,
     draft: els.output?.value.trim() || "",
   };
   return lockedGenerationContext;
@@ -2247,7 +2396,11 @@ function setFormLocked(locked) {
   if (els.language) els.language.disabled = locked;
   if (els.tone) els.tone.disabled = locked;
   if (els.style) els.style.disabled = locked;
+  if (els.styleGroup) els.styleGroup.disabled = locked;
   if (els.styleAuditBtn) els.styleAuditBtn.disabled = locked;
+  if (els.contentAuditBtn) els.contentAuditBtn.disabled = locked;
+  if (els.contentBuildAuditBtn) els.contentBuildAuditBtn.disabled = locked;
+  if (els.contentBuildBtn) els.contentBuildBtn.disabled = locked;
 }
 
 function setGenerationBusyLabel(label) {
@@ -2299,10 +2452,12 @@ function activeGenerationContext() {
 }
 
 function formatPublishDraft(action, text, context = {}) {
+  const draftActions = ["post", "reply", "quote", "rewrite", "recreate", "thread", "shorten", "translate", "brand", "hook", "headlines", "variants"];
+  const cleaned = draftActions.includes(action) ? stripAiFlavor(text) : String(text || "");
   if (["github", "gitlab", "gitee", "npm", "pypi", "huggingface", "wechat"].includes(context?.sourceKind) && ["post", "rewrite", "recreate", "thread", "shorten", "translate", "brand"].includes(action)) {
-    return ensureSourceTweetDraft(text, { ...context, language: els.language?.value || "zh" });
+    return ensureSourceTweetDraft(cleaned, { ...context, language: els.language?.value || "zh" });
   }
-  return String(text || "");
+  return cleaned;
 }
 
 function buildGenerationContext(action) {
@@ -2946,7 +3101,7 @@ async function generateWithModel(payload) {
   if (!hasPageContent({ ...(currentContext || {}), ...(payload.context || {}) })) {
     throw new Error(PAGE_REQUIRED_HINT);
   }
-  const settings = await send("GET_SETTINGS");
+  const settings = { ...(await send("GET_SETTINGS")), ...currentWritingPrefs() };
   const origin = originFromBaseUrl(settings.baseUrl);
   const allowed = await chrome.permissions.contains({ origins: [origin] });
   if (!allowed) throw new Error(`请先在「设置」里保存并授权：${origin}`);
@@ -4595,7 +4750,7 @@ async function compressImageSrc(src, spec) {
 
 async function exportFullBackup() {
   const payload = previewMode ? {} : await send("EXPORT_BACKUP");
-  payload.version = globalThis.chrome?.runtime?.getManifest?.().version || "0.25.1";
+  payload.version = globalThis.chrome?.runtime?.getManifest?.().version || "0.28.0";
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");

@@ -8,6 +8,7 @@
  * 因此评分是**规则命中率**，不是内容质量分。用词、判断力这些不在这里伪造成分数。
  */
 
+import { aiFlavorHits } from "./ai-flavor.js";
 import { resolveStyle } from "./styles.js";
 
 const EMOJI_RE = /\p{Extended_Pictographic}/gu;
@@ -98,6 +99,12 @@ function commonChecks(text) {
       "无绝对化承诺",
       !hasAny(text, ABSOLUTE_CLAIMS),
       hasAny(text, ABSOLUTE_CLAIMS) ? "出现最有效/必看/百分百类措辞" : ""
+    ),
+    check(
+      "no-ai-flavor",
+      "无 AI 套话",
+      aiFlavorHits(text).length === 0,
+      aiFlavorHits(text).length ? `出现${aiFlavorHits(text).slice(0, 3).join("、")}` : ""
     ),
   ];
 }

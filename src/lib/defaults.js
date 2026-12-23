@@ -8,10 +8,12 @@ export const DEFAULT_SETTINGS = {
   language: "zh",
   tone: "builder",
   style: "x-tech",
+  formatGroup: "voice",
+  format: "x-tech",
   instruction: "",
   voicePresets: [],
   postLimit: 280,
-  promptVersion: "0.25.1",
+  promptVersion: "0.28.0",
 };
 
 export const PROVIDER_PRESETS = {

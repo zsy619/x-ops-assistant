@@ -1,3 +1,6 @@
+import { aiFlavorPromptBlock } from "./ai-flavor.js";
+import { contentBuildPromptBlock, isRepoSource, repoHeadlineInstruction, repoHookInstruction, repoVariantInstruction } from "./content-build.js";
+import { formatSystemBlock, formatUserDirective } from "./formats.js";
 import { classifyImageIntent } from "./image-prompt.js";
 import { styleAppliesTo, styleSystemBlock, styleUserDirective } from "./styles.js";
 import { promptSourceText, PROMPT_VERSION } from "./generation.js";
@@ -11,12 +14,14 @@ const TONE_HINT = {
 };
 
 const DRAFT_ACTIONS = new Set(["post", "reply", "quote", "rewrite", "shorten", "thread", "recreate"]);
+const VOICE_ACTIONS = new Set([...DRAFT_ACTIONS, "hook", "headlines", "variants", "brand", "translate"]);
 
 export function buildMessages({ action, settings = {}, context, instruction }) {
   const language = settings.language === "en" ? "English" : "简体中文";
   const tone = TONE_HINT[settings.tone] || TONE_HINT.builder;
   const styledAction = styleAppliesTo(action);
   const styleBlock = styledAction ? styleSystemBlock(settings.style) : "";
+  const formatBlock = styledAction ? formatSystemBlock(settings.format, settings.style) : "";
   const system = [
     `你是 X 账号运营写作助手。提示词版本 ${PROMPT_VERSION}。`,
     "默认口吻面向中文科技读者：少营销，保留术语，来源可核对。",
@@ -33,7 +38,10 @@ export function buildMessages({ action, settings = {}, context, instruction }) {
       ? `分镜和总调用英文写，替代文本用${language}。语气：${tone}`
       : `输出语言：${language}。语气：${tone}`,
     "不要诱导关注，不要写夸张营销词。",
+    VOICE_ACTIONS.has(action) ? aiFlavorPromptBlock() : "",
+    VOICE_ACTIONS.has(action) ? contentBuildPromptBlock(context, settings) : "",
     styleBlock,
+    formatBlock,
     "不要自行截断正文。单条能说完就写一条；说不完就按推文线程来写，用 1/ 2/ 编号，每条单独成段。",
   ].join("");
 
@@ -41,6 +49,7 @@ export function buildMessages({ action, settings = {}, context, instruction }) {
     actionInstruction(action, context),
     instruction ? `用户补充要求：${instruction}` : "",
     styledAction ? styleUserDirective(settings.style) : "",
+    styledAction ? formatUserDirective(settings.format) : "",
     formatContext(context),
   ]
     .filter(Boolean)
@@ -129,9 +138,13 @@ function actionInstruction(action, context = {}) {
     case "translate":
       return "任务：把给定草稿或当前帖翻译成目标语言。只输出译文，保留专有名词、链接、清单结构和最后一行来源地址。";
     case "hook":
-      return "任务：为当前材料写 5 条可用的开头钩子。每行一条，不要编号解释。";
+      return isRepoSource(context)
+        ? repoHookInstruction(context)
+        : "任务：为当前材料写 5 条可用的开头钩子。每行一条，不要编号解释。";
     case "headlines":
-      return "任务：给出 5 条可直接当首句的备选。每行一条，不要解释。";
+      return isRepoSource(context)
+        ? repoHeadlineInstruction(context)
+        : "任务：给出 5 条可直接当首句的备选。每行一条，不要解释。";
     case "digest":
       return "任务：摘要当前帖和评论区。按：共识、分歧、待核实、可回复点 输出。";
     case "faq":
@@ -143,7 +156,9 @@ function actionInstruction(action, context = {}) {
     case "risk":
       return "任务：做发布风险扫描。检查绝对化断言、缺来源、人身攻击、重复空话、敏感承诺。最后给修改建议。";
     case "variants":
-      return "任务：给出 3 条不同角度的可发布草稿。用 1. 2. 3. 编号，每条可直接复制。";
+      return isRepoSource(context)
+        ? repoVariantInstruction(context)
+        : "任务：给出 3 条不同角度的可发布草稿。用 1. 2. 3. 编号，每条可直接复制。";
     case "brand":
       return "任务：按用户补充的品牌口吻重写当前草稿或当前帖。保留事实，只改表达。";
     case "keywords":

@@ -9,9 +9,12 @@ import {
   visualAnchors,
   xImageSpec,
 } from "../src/lib/image-prompt.js";
+import { aiFlavorHits, stripAiFlavor } from "../src/lib/ai-flavor.js";
 import { buildMessages } from "../src/lib/prompts.js";
 import { DEFAULT_STYLE, STYLE_IDS, STYLE_PRESETS, resolveStyle, styleSystemBlock, styleUserDirective } from "../src/lib/styles.js";
+import { FORMAT_GROUPS, findFormat, formatSystemBlock, migrateWritingSelection, resolveFormatSelection } from "../src/lib/formats.js";
 import { auditDraft, auditSummary } from "../src/lib/style-audit.js";
+import { CONTENT_BUILD_POINTS, auditContentBuild, contentBuildPromptBlock, repoVariantInstruction, suggestHookTypes } from "../src/lib/content-build.js";
 import { clipSourceText, detectSourceKind, githubOpenSourceUrl, parseGithubUrl, parseRepoUrl, sourceHomeUrl } from "../src/lib/source.js";
 import { outlineSourceText, promptSourceText, readSavedTemperature, temperatureForAction } from "../src/lib/generation.js";
 import { requestHeaders } from "../src/lib/llm.js";
@@ -118,7 +121,7 @@ assert(content.includes("readTweetText"), "content script joins every visible po
 assert(content.includes("readViews"), "content script reads views from the status timestamp row");
 assert(content.includes('data-article-part="body"'), "content script reads current X articles");
 assert(content.includes("collectContextWhenReady"), "refresh waits for post or article text");
-assert(content.includes('CONTENT_REV = "0.25.1"'), "content script reports the reader revision");
+assert(content.includes('CONTENT_REV = "0.28.0"'), "content script reports the reader revision");
 const sourceReader = readFileSync(new URL("../src/content/source-reader.js", import.meta.url), "utf8");
 assert(sourceReader.includes("#js_content"), "source reader reads WeChat article bodies");
 assert(sourceReader.includes("github-file") && sourceReader.includes("/raw/"), "source reader reads GitHub files");
@@ -129,7 +132,7 @@ assert(sourceReader.includes("readZhihuPage") && sourceReader.includes("readGene
 assert(sourceReader.includes("readVideoPage") && sourceReader.includes("没有读到字幕"), "video sources only use visible title, description, and captions");
 assert(sourceReader.includes("joinedText"), "video captions join every visible subtitle segment");
 assert(sourceReader.includes('meta[name="${property}"]'), "source reader reads both Open Graph and name metadata");
-assert(sourceReader.includes('CONTENT_REV = "0.25.1"'), "source reader reports the reader revision");
+assert(sourceReader.includes('CONTENT_REV = "0.28.0"'), "source reader reports the reader revision");
 assert(sourceReader.includes("startTracking"), "source reader follows in-page navigation");
 assert(sourceReader.includes("emitGeneration"), "source reader ignores stale page reads after navigation");
 assert(sourceReader.includes("请打开一篇掘金文章后再刷新"), "source reader rejects Juejin homepages");
@@ -207,7 +210,7 @@ assert(sidepanelCss.includes("min-height: 0"), "side panel scroll region can shr
 assert(sidepanelCss.includes("::-webkit-scrollbar"), "side panel shows a visible scrollbar");
 assert(sidepanelCss.includes("overflow-y: scroll"), "side panel keeps the scrollbar visible");
 assert(sidepanelHtml.indexOf('class="scroll"') < sidepanelHtml.indexOf('class="context-strip"'), "current post sits inside the page scroll region");
-assert(manifest.version === "0.25.1", "manifest version matches the reader revision");
+assert(manifest.version === "0.28.0", "manifest version matches the reader revision");
 assert(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version === manifest.version, "package version matches the manifest");
 assert(sidepanelHtml.includes(`v${manifest.version}`), "settings dialog shows the current version");
 assert(sidepanel.includes(`"${manifest.version}"`), "side panel falls back to the current version");
@@ -486,7 +489,7 @@ assert(sidepanelHtml.includes('id="copyImagePromptBtn"'), "failed image generati
 assert(sidepanelHtml.includes('id="toggleApiKeyBtn"'), "settings can reveal the API key");
 assert(sidepanelHtml.includes('id="clearLocalDataBtn"'), "library can clear local records without removing the API key");
 assert(content.includes("confirm-overwrite"), "fill asks before overwriting unsent composer text");
-assert(backupSummary({ version: "0.25.1", library: [1] }).includes("版本 0.25.1"), "backup summary shows the export version");
+assert(backupSummary({ version: "0.28.0", library: [1] }).includes("版本 0.28.0"), "backup summary shows the export version");
 assert(sidepanelHtml.includes('id="copyAnalysisBtn"'), "analysis can be copied from the analysis pane");
 assert(sidepanelHtml.includes('id="retryAttachBtn"'), "failed image inserts can be retried");
 assert(sidepanelHtml.includes('id="threadProgress"'), "thread drafts show fill progress");
@@ -522,6 +525,13 @@ assert(ensureGithubTweetDraft("一段参考音频就能克隆声音。\nGitHub�
 assert(localPublishCheck("能克隆声音。\n一段参考音频就能先试。\n\nGitHub：https://github.com/x-half/voice-clone-tts", { sourceKind: "github", url: "https://github.com/x-half/voice-clone-tts", tweetText: "README 很长而且完全不同" }).issues.every((item) => !item.includes("最后一行") && !item.includes("来源链接") && !item.includes("仓库链接") && !item.includes("清单体") && !item.includes("步骤、清单或对比")), "GitHub drafts with a full repo link pass the source checks");
 assert(localPublishCheck("能克隆声音。", { sourceKind: "github", url: "https://github.com/x-half/voice-clone-tts", tweetText: "README 很长而且完全不同" }).issues.some((item) => item.includes("仓库链接") || item.includes("仓库卡片")), "GitHub drafts without the repository link are flagged");
 assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "zhihu", tweetText: "回答" } }).some((item) => item.content.includes("保留原文链接")), "external recreate keeps the source link");
+assert(buildMessages({ action: "recreate", settings: {}, context: { tweetText: "一条帖" } }).some((item) => item.content.includes("去 AI 味") && item.content.includes("值得注意的是") && item.content.includes("综上所述")), "publishable drafts ask the model to drop AI stock phrases");
+assert(buildMessages({ action: "hook", settings: {}, context: { tweetText: "一条帖" } }).some((item) => item.content.includes("去 AI 味")), "hook drafts also ask the model to drop AI stock phrases");
+assert(buildMessages({ action: "analyze", settings: {}, context: { tweetText: "一条帖" } }).every((item) => !item.content.includes("去 AI 味")), "analysis prompts do not inject the publishable-draft voice block");
+assert(stripAiFlavor("值得注意的是，这个仓库能克隆声音。综上所述，可以先拿自己的 clip 试。希望对你有帮助。") === "这个仓库能克隆声音。可以先拿自己的 clip 试。", "draft cleanup removes AI stock phrases and keeps the facts");
+assert(aiFlavorHits("综上所述，这个方案能跑。").includes("综上所述"), "leftover AI stock phrases are detectable");
+assert(localPublishCheck("综上所述，先看评论再决定回什么。", { tweetText: "完全不同的原文" }).issues.some((item) => item.includes("AI 套话")), "publish check flags leftover AI stock phrases");
+assert(auditDraft("综上所述，先说结论。这个方案能跑。", "x-tech").checks.some((item) => !item.ok && item.id === "no-ai-flavor"), "style audit flags leftover AI stock phrases");
 assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "npm", tweetText: "react" } }).some((item) => item.content.includes("软件包或模型材料")), "package pages are explained as X posts rather than rewritten as articles");
 assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "arxiv", tweetText: "摘要" } }).some((item) => item.content.includes("不要假装读过摘要之外")), "arXiv rewrites stay within the visible abstract");
 assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "arxiv", pageKind: "arxiv-html", tweetText: "正文" } }).some((item) => item.content.includes("HTML 页可见")), "arXiv HTML pages can use the visible paper text");
@@ -574,7 +584,7 @@ assert(hookSystem.includes("禁止「你怎么看」"), "viral style bans empty 
 
 const zhihuSystem = styleSystemBlock("zhihu");
 assert(zhihuSystem.includes("第一段先说结论"), "zhihu style leads with the conclusion");
-assert(zhihuSystem.includes("这一点材料里没有证据"), "zhihu style names missing evidence instead of guessing");
+assert(zhihuSystem.includes("不要把「材料里没有证据」写进正文"), "zhihu style skips missing evidence instead of writing a meta disclaimer");
 assert(zhihuSystem.includes("不使用表情符号"), "zhihu style avoids emoji");
 assert(zhihuSystem.includes("适用边界"), "zhihu style closes on a boundary condition");
 
@@ -632,9 +642,32 @@ assert(
   "keyword extraction ignores the writing style"
 );
 
-assert(sidepanelHtml.includes('id="style"') && !sidepanelHtml.includes("style-select-hidden") && !sidepanelHtml.includes('id="styleIcons"'), "style is chosen from a visible dropdown");
-assert((sidepanelHtml.match(/<option value="(?:x-tech|x-hook|weibo|xhs|zhihu|emoji|classical)"/g) || []).length === STYLE_IDS.length, "the style dropdown lists every writing style");
+assert(sidepanelHtml.includes('id="styleGroup"') && sidepanelHtml.includes('id="style"') && sidepanelHtml.includes('class="style-cascade"') && !sidepanelHtml.includes("style-select-hidden") && !sidepanelHtml.includes('id="styleIcons"'), "style is chosen with a two-level dropdown");
+assert(!sidepanelHtml.includes('class="prefs-row style-cascade"'), "the two-level style picker stays visible outside the advanced prefs row");
+assert(FORMAT_GROUPS.length >= 6 && FORMAT_GROUPS[0].id === "voice", "style selection starts from a primary category");
+assert(FORMAT_GROUPS.find((group) => group.id === "voice").items.length === STYLE_IDS.length, "the voice category lists every writing style");
+assert(findFormat("struct-list")?.item.label === "清单体", "secondary format items are addressable");
+assert(resolveFormatSelection("structure", "struct-list", "classical").styleId === "classical", "choosing a format keeps the current writing style");
+assert(formatSystemBlock("struct-list", "classical").includes("清单体") && formatSystemBlock("struct-list", "classical").includes("古典文风"), "a classical draft can still take a list format");
+assert(buildMessages({ action: "recreate", settings: { style: "classical", format: "struct-list" }, context: { tweetText: "一条帖" } }).some((item) => item.content.includes("展示格式：正文结构 / 清单体")), "generation receives the selected secondary format");
+assert(migrateWritingSelection({ style: "classical" }).style === "classical" && migrateWritingSelection({ style: "classical" }).format === "classical", "an older saved voice is restored when format fields are missing");
+assert(migrateWritingSelection({ style: "classical", formatGroup: "voice", format: "x-tech" }).style === "classical", "a saved voice is kept when the default format field is also present");
+assert(migrateWritingSelection({ style: "classical", formatGroup: "structure", format: "struct-list" }).format === "struct-list", "the last secondary format is restored");
+assert(migrateWritingSelection({ style: "classical", formatGroup: "structure", format: "struct-list" }).style === "classical", "the last writing voice stays while a format is selected");
 assert(sidepanelHtml.includes('id="styleAuditBtn"') && sidepanelHtml.includes('id="styleAuditList"'), "side panel exposes the style audit");
+assert(CONTENT_BUILD_POINTS.length === 50, "content build exposes 50 construction points");
+assert(CONTENT_BUILD_POINTS.every((item, index) => item.id === index + 1 && item.label && item.rule), "each content build point has an id, label, and rule");
+assert(contentBuildPromptBlock({ sourceKind: "github", tweetText: "规则写了很多仍被无视。Star：587\n本地运行" }).includes("50 条") && contentBuildPromptBlock({ sourceKind: "github", tweetText: "规则写了很多仍被无视" }).includes("痛点钩子"), "content build prompt injects the 50 rules and suggested hooks");
+assert(suggestHookTypes("在 AGENT.MD 写了很多规则，仍然被无视。本地运行，无需 API。", { sourceKind: "github" }).some((item) => item.id === "pain"), "repo hook suggestion notices a pain point in the source");
+assert(repoVariantInstruction({ sourceKind: "github", tweetText: "规则仍被无视" }).includes("同一套事实"), "repo variants keep the same facts and only change the hook");
+assert(buildMessages({ action: "recreate", settings: {}, context: { sourceKind: "github", url: "https://github.com/x-half/voice-clone-tts", tweetText: "README" } }).some((item) => item.content.includes("内容构建：按下面 50 条")), "GitHub recreate receives the 50 content-build rules");
+assert(buildMessages({ action: "hook", settings: {}, context: { sourceKind: "github", tweetText: "规则仍被无视" } }).some((item) => item.content.includes("类型：钩子")), "GitHub hook generation asks for typed hooks");
+assert(buildMessages({ action: "variants", settings: {}, context: { sourceKind: "github", tweetText: "规则仍被无视" } }).some((item) => item.content.includes("同一套事实")), "GitHub variants keep facts and change only the hook");
+assert(auditContentBuild("今天分享一个仓库。\n先收藏。", { sourceKind: "github", url: "https://github.com/x-half/voice-clone-tts", tweetText: "README" }).checks.some((item) => item.id === 10 && !item.ok), "content audit flags a weak opener");
+assert(auditContentBuild("规则写了很多仍被无视。\nRatchet 会在执行前检查命令。\n- 拦住 npm\n- 改用 pnpm\n- 本地运行\n\nGitHub：https://github.com/itsthecguy/ratchet", { sourceKind: "github", url: "https://github.com/itsthecguy/ratchet", tweetText: "规则仍被无视。本地运行。" }).checks.filter((item) => item.hard && !item.ok).length === 0, "a complete repo tweet passes the hard content-build checks");
+assert(sidepanelHtml.includes('id="contentBuildBtn"') && sidepanelHtml.includes('id="contentBuildAuditBtn"') && sidepanelHtml.includes('id="contentBuildList"'), "side panel can generate and audit the 50 content-build points");
+assert(findFormat("open-pain")?.item.label === "痛点开头" && findFormat("open-paid")?.item.label === "付费对照", "opening formats include the new hook types");
+assert(readFileSync(new URL("../docs/content-build.md", import.meta.url), "utf8").includes("50. 多版本只换钩子"), "content-build notes list all 50 points");
 
 const sidepanelSource = readFileSync(new URL("../src/sidepanel/sidepanel.js", import.meta.url), "utf8");
 assert(!sidepanelSource.includes("option.dataset.style"), "voice presets no longer carry a writing style");
@@ -642,6 +675,9 @@ assert(
   !/style: els\.style\?\.value \|\| DEFAULT_STYLE,\s*\}\)/.test(sidepanelSource),
   "saving a voice preset does not store the current style"
 );
+assert(sidepanelSource.includes("persistWritingPrefs") && sidepanelSource.includes("migrateWritingSelection(settings)") && sidepanelSource.includes("pagehide"), "the side panel saves and restores the last style selection");
+const storageSource = readFileSync(new URL("../src/lib/storage.js", import.meta.url), "utf8");
+assert(storageSource.includes("migrateWritingSelection(saved)"), "settings restore the saved style before default format fields are applied");
 assert(sourceReader.includes("octet-stream"), "binary repository files are not treated as readable source text");
 assert(sourceReader.includes("AbortSignal.timeout(8000)"), "repository file reads time out instead of blocking the side panel");
 const options = readFileSync(new URL("../src/options/options.js", import.meta.url), "utf8");
