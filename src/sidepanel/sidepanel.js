@@ -467,30 +467,6 @@ const IMAGE_COUNT_KEY = "xops.imageCount";
 const COMPOSER_MIN_HEIGHT = 168;
 const COMPOSER_KEEP_ABOVE = 280;
 
-if (previewMode) {
-  setStatus("预览模式");
-  if (els.setupBanner) els.setupBanner.hidden = true;
-  bindPreview();
-  applyContext(PREVIEW_CONTEXT);
-  syncPageActionState();
-  renderKeywords([]);
-  renderLibrary();
-  renderBookmarks();
-  renderOpsHome();
-  updateCharCount();
-  updateViewChrome("post");
-  loadTheme();
-  loadPreviewPrefs();
-  loadComposerHeight();
-  bindComposerResize();
-  bindFoldPreviewLayout();
-  loadImageCount();
-  bindImageCount();
-  bindImagePreview();
-} else {
-  init().catch((error) => setStatus(error.message, "bad"));
-}
-
 async function init() {
   bindEvents();
   chrome.runtime.onMessage.addListener((message, sender) => {
@@ -1125,7 +1101,7 @@ function applyTheme(mode) {
 }
 
 function showVersion() {
-  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.25.0";
+  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.25.1";
   if (els.appVersion) els.appVersion.textContent = `v${version}`;
 }
 
@@ -4619,7 +4595,7 @@ async function compressImageSrc(src, spec) {
 
 async function exportFullBackup() {
   const payload = previewMode ? {} : await send("EXPORT_BACKUP");
-  payload.version = globalThis.chrome?.runtime?.getManifest?.().version || "0.25.0";
+  payload.version = globalThis.chrome?.runtime?.getManifest?.().version || "0.25.1";
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -4892,4 +4868,28 @@ async function showGrantedOrigins() {
   if (!els.grantedOrigins || previewMode) return;
   const origins = await send("LIST_GRANTED_ORIGINS");
   els.grantedOrigins.textContent = origins?.length ? `已授权接口：${origins.join("、")}` : "还没有额外授权模型接口域名。";
+}
+
+if (previewMode) {
+  setStatus("预览模式");
+  if (els.setupBanner) els.setupBanner.hidden = true;
+  bindPreview();
+  applyContext(PREVIEW_CONTEXT);
+  syncPageActionState();
+  renderKeywords([]);
+  renderLibrary();
+  renderBookmarks();
+  renderOpsHome();
+  updateCharCount();
+  updateViewChrome("post");
+  loadTheme();
+  loadPreviewPrefs();
+  loadComposerHeight();
+  bindComposerResize();
+  bindFoldPreviewLayout();
+  loadImageCount();
+  bindImageCount();
+  bindImagePreview();
+} else {
+  init().catch((error) => setStatus(error.message, "bad"));
 }
