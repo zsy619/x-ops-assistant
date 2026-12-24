@@ -16,6 +16,7 @@ import { FORMAT_GROUPS, findFormat, formatSystemBlock, migrateWritingSelection, 
 import { auditDraft, auditSummary } from "../src/lib/style-audit.js";
 import { CONTENT_BUILD_POINTS, auditContentBuild, contentBuildPromptBlock, repoVariantInstruction, suggestHookTypes } from "../src/lib/content-build.js";
 import { REPLY_QUALITY_POINTS, auditReplyQuality, replyInstruction, replyQualityPromptBlock } from "../src/lib/reply-quality.js";
+import { OPTIMIZE_POINTS, commentIntent, dedupePosts, materialCompleteness, materialScore, runOptimizeAudit } from "../src/lib/optimize-100.js";
 import { clipSourceText, detectSourceKind, githubOpenSourceUrl, parseGithubUrl, parseRepoUrl, sourceHomeUrl } from "../src/lib/source.js";
 import { outlineSourceText, promptSourceText, readSavedTemperature, temperatureForAction } from "../src/lib/generation.js";
 import { requestHeaders } from "../src/lib/llm.js";
@@ -122,7 +123,7 @@ assert(content.includes("readTweetText"), "content script joins every visible po
 assert(content.includes("readViews"), "content script reads views from the status timestamp row");
 assert(content.includes('data-article-part="body"'), "content script reads current X articles");
 assert(content.includes("collectContextWhenReady"), "refresh waits for post or article text");
-assert(content.includes('CONTENT_REV = "0.29.2"'), "content script reports the reader revision");
+assert(content.includes('CONTENT_REV = "0.30.0"'), "content script reports the reader revision");
 const sourceReader = readFileSync(new URL("../src/content/source-reader.js", import.meta.url), "utf8");
 assert(sourceReader.includes("#js_content"), "source reader reads WeChat article bodies");
 assert(sourceReader.includes("github-file") && sourceReader.includes("/raw/"), "source reader reads GitHub files");
@@ -133,7 +134,7 @@ assert(sourceReader.includes("readZhihuPage") && sourceReader.includes("readGene
 assert(sourceReader.includes("readVideoPage") && sourceReader.includes("没有读到字幕"), "video sources only use visible title, description, and captions");
 assert(sourceReader.includes("joinedText"), "video captions join every visible subtitle segment");
 assert(sourceReader.includes('meta[name="${property}"]'), "source reader reads both Open Graph and name metadata");
-assert(sourceReader.includes('CONTENT_REV = "0.29.2"'), "source reader reports the reader revision");
+assert(sourceReader.includes('CONTENT_REV = "0.30.0"'), "source reader reports the reader revision");
 assert(sourceReader.includes("startTracking"), "source reader follows in-page navigation");
 assert(sourceReader.includes("emitGeneration"), "source reader ignores stale page reads after navigation");
 assert(sourceReader.includes("请打开一篇掘金文章后再刷新"), "source reader rejects Juejin homepages");
@@ -211,7 +212,7 @@ assert(sidepanelCss.includes("min-height: 0"), "side panel scroll region can shr
 assert(sidepanelCss.includes("::-webkit-scrollbar"), "side panel shows a visible scrollbar");
 assert(sidepanelCss.includes("overflow-y: scroll"), "side panel keeps the scrollbar visible");
 assert(sidepanelHtml.indexOf('class="scroll"') < sidepanelHtml.indexOf('class="context-strip"'), "current post sits inside the page scroll region");
-assert(manifest.version === "0.29.2", "manifest version matches the reader revision");
+assert(manifest.version === "0.30.0", "manifest version matches the reader revision");
 assert(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version === manifest.version, "package version matches the manifest");
 assert(sidepanelHtml.includes(`v${manifest.version}`), "settings dialog shows the current version");
 assert(sidepanel.includes(`"${manifest.version}"`), "side panel falls back to the current version");
@@ -490,7 +491,7 @@ assert(sidepanelHtml.includes('id="copyImagePromptBtn"'), "failed image generati
 assert(sidepanelHtml.includes('id="toggleApiKeyBtn"'), "settings can reveal the API key");
 assert(sidepanelHtml.includes('id="clearLocalDataBtn"'), "library can clear local records without removing the API key");
 assert(content.includes("confirm-overwrite"), "fill asks before overwriting unsent composer text");
-assert(backupSummary({ version: "0.29.2", library: [1] }).includes("版本 0.29.2"), "backup summary shows the export version");
+assert(backupSummary({ version: "0.30.0", library: [1] }).includes("版本 0.30.0"), "backup summary shows the export version");
 assert(sidepanelHtml.includes('id="copyAnalysisBtn"'), "analysis can be copied from the analysis pane");
 assert(sidepanelHtml.includes('id="retryAttachBtn"'), "failed image inserts can be retried");
 assert(sidepanelHtml.includes('id="threadProgress"'), "thread drafts show fill progress");
@@ -682,6 +683,15 @@ assert(sidepanelHtml.indexOf('id="replyAuditBtn"') < sidepanelHtml.indexOf('id="
 assert(sidepanelHtml.indexOf('id="styleAuditBtn"') < sidepanelHtml.indexOf('id="contentBuildAuditBtn"') && !sidepanelHtml.slice(sidepanelHtml.indexOf('aria-label="草稿工具"'), sidepanelHtml.indexOf('id="publishGroup"')).includes("评论自检"), "draft tools do not include the reply audit button");
 assert(auditReplyQuality("", { tweetText: "先看评论" }).empty === true && auditReplyQuality("", { tweetText: "先看评论" }).checks.length === 0, "empty reply audit does not list every check as failed");
 assert(readFileSync(new URL("../docs/reply-quality.md", import.meta.url), "utf8").includes("对话潜力"), "reply-quality notes describe the conversation dimension");
+assert(OPTIMIZE_POINTS.length === 100, "optimize list has 100 points");
+assert(materialCompleteness({ tweetText: "正文", author: "作者", url: "https://x.com/a/status/1", metrics: { likes: "1" } }).ok, "complete material passes the completeness check");
+assert(materialScore({ tweetText: "先看评论，再决定回什么。评论区已经补了 2 条数据。", author: "作者", url: "https://x.com/a", metrics: { likes: "3" }, replies: [{}] }) >= 50, "material score rewards complete useful posts");
+assert(commentIntent("具体步骤怎么走？") === "提问", "comment intent detects questions");
+assert(dedupePosts([{ url: "https://x.com/a/status/1", text: "一" }, { url: "https://x.com/a/status/1", text: "一" }]).length === 1, "search results drop duplicate urls");
+assert(runOptimizeAudit({ context: { tweetText: "先看评论", author: "作者", url: "https://x.com/a", metrics: { likes: "1" }, pageKind: "status" } }).length === 100, "optimize audit returns all 100 points");
+assert(sidepanelHtml.includes('id="optimizeAuditBtn"') && sidepanelHtml.includes('id="materialAuditBtn"'), "ops pane exposes the 100-point strengthen actions");
+assert(buildMessages({ action: "analyze", settings: {}, context: { tweetText: "一条帖" } }).some((item) => item.content.includes("事实与观点分离") && item.content.includes("关键数据")), "analysis asks for separated facts and key data");
+assert(readFileSync(new URL("../docs/optimize-100.md", import.meta.url), "utf8").includes("百项对照"), "optimize notes describe the 100-point audit");
 
 const sidepanelSource = readFileSync(new URL("../src/sidepanel/sidepanel.js", import.meta.url), "utf8");
 assert(!sidepanelSource.includes("option.dataset.style"), "voice presets no longer carry a writing style");

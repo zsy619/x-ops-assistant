@@ -18,6 +18,28 @@ import { DEFAULT_STYLE, STYLE_PRESETS, styleHint } from "../lib/styles.js";
 import { auditDraft, auditSummary } from "../lib/style-audit.js";
 import { auditContentBuild, contentBuildSummary, suggestHookTypes } from "../lib/content-build.js";
 import { auditReplyQuality, replyQualitySummary } from "../lib/reply-quality.js";
+import {
+  classifySearchTags,
+  commentIntent,
+  dedupePosts,
+  diagnoseNotes,
+  draftQuality,
+  expandSearchTerms,
+  extractKeyData,
+  highValueReplies,
+  materialCompleteness,
+  materialKind,
+  materialScore,
+  mediaRiskNotes,
+  opsOverview,
+  relationNotes,
+  runOptimizeAudit,
+  scoreComment,
+  searchResearchNotes,
+  splitMaterialSections,
+  threadLogicNotes,
+  usageSummary,
+} from "../lib/optimize-100.js";
 import { isReadableSourceUrl, sourceOriginPattern } from "../lib/source.js";
 import { originFromBaseUrl } from "../lib/storage.js";
 import { buildSearchQuery, parseReplyDrafts, parseSearchKeywords, xWeightedLength } from "../lib/drafts.js";
@@ -225,6 +247,13 @@ const els = {
   importBackupBtn: document.getElementById("importBackupBtn"),
   importBackupFile: document.getElementById("importBackupFile"),
   weeklyRecapBtn: document.getElementById("weeklyRecapBtn"),
+  materialAuditBtn: document.getElementById("materialAuditBtn"),
+  replyValueBtn: document.getElementById("replyValueBtn"),
+  searchResearchBtn: document.getElementById("searchResearchBtn"),
+  draftScoreBtn: document.getElementById("draftScoreBtn"),
+  opsOverviewBtn: document.getElementById("opsOverviewBtn"),
+  diagnoseBtn: document.getElementById("diagnoseBtn"),
+  optimizeAuditBtn: document.getElementById("optimizeAuditBtn"),
   bookmarkSearchBtn: document.getElementById("bookmarkSearchBtn"),
   imageSearchBtn: document.getElementById("imageSearchBtn"),
   actionGrid: document.getElementById("actionGrid"),
@@ -748,6 +777,13 @@ function bindWorkspace() {
   els.importBookmarksBtn?.addEventListener("click", () => els.importBookmarksFile?.click());
   els.importBookmarksFile?.addEventListener("change", () => runSafe(importBookmarksFile));
   els.localCheckBtn?.addEventListener("click", runLocalCheck);
+  els.materialAuditBtn?.addEventListener("click", () => runSafe(showMaterialAudit));
+  els.replyValueBtn?.addEventListener("click", showReplyValue);
+  els.searchResearchBtn?.addEventListener("click", showSearchResearch);
+  els.draftScoreBtn?.addEventListener("click", showDraftScore);
+  els.opsOverviewBtn?.addEventListener("click", () => runSafe(showOpsOverview));
+  els.diagnoseBtn?.addEventListener("click", () => runSafe(showDiagnose));
+  els.optimizeAuditBtn?.addEventListener("click", () => runSafe(showOptimizeAudit));
   els.undoDraftBtn?.addEventListener("click", undoDraft);
   els.undoDraftBtnBar?.addEventListener("click", undoDraft);
   els.splitThreadBtn?.addEventListener("click", showThreadCards);
@@ -1118,7 +1154,7 @@ function applyTheme(mode) {
 }
 
 function showVersion() {
-  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.29.2";
+  const version = globalThis.chrome?.runtime?.getManifest?.().version || "0.30.0";
   if (els.appVersion) els.appVersion.textContent = `v${version}`;
 }
 
@@ -1880,9 +1916,9 @@ function renderContext(context) {
     els.engageMeta.textContent = !isXSource(context)
       ? context.readError
         ? context.readError
-        : `${PAGE_KIND_LABEL[context.pageKind] || "外部材料"} · 可改写成 X 草稿，不会写回原页面${String(pageBodyText(context)).includes("后文已截断") ? " · 正文过长，后文已截断" : ""}`
+        : `${materialKind(context)} · ${materialCompleteness(context).label} · 评分 ${materialScore(context)} · 可改写成 X 草稿，不会写回原页面${String(pageBodyText(context)).includes("后文已截断") ? " · 正文过长，后文已截断" : ""}`
       : pageBodyText(context)
-        ? `互动 ${snap.interactions} · 互动率 ${snap.rateLabel} · 收藏率 ${snap.bookmarkRateLabel} · 回复 ${shareLabel(snap.replies, snap.interactions)} · 转发 ${shareLabel(snap.reposts, snap.interactions)} · 喜欢 ${shareLabel(snap.likes, snap.interactions)}${context.mediaCount ? ` · 媒体 ${context.mediaCount}` : ""}${context.mediaKinds?.includes("gif") ? " · GIF" : ""}${context.cardTitle ? ` · 卡片 ${context.cardTitle}` : ""}`
+        ? `${materialKind(context)} · ${materialCompleteness(context).label} · 评分 ${materialScore(context)} · 互动 ${snap.interactions} · 互动率 ${snap.rateLabel} · 收藏率 ${snap.bookmarkRateLabel} · 回复 ${shareLabel(snap.replies, snap.interactions)} · 转发 ${shareLabel(snap.reposts, snap.interactions)} · 喜欢 ${shareLabel(snap.likes, snap.interactions)}${context.mediaCount ? ` · 媒体 ${context.mediaCount}` : ""}${context.mediaKinds?.includes("gif") ? " · GIF" : ""}${context.cardTitle ? ` · 卡片 ${context.cardTitle}` : ""}`
         : "";
   }
   if (els.watchMeta) {
@@ -1999,7 +2035,7 @@ function renderReplies(replies) {
     ...visible.map((item, index) => {
       const article = document.createElement("article");
       article.append(
-        textEl("p", `${item.author || item.handle || "评论"}${item.authorReplied ? " · 作者已回复" : ""}${item.nested ? " · 楼中楼" : ""}`, "who"),
+        textEl("p", `${item.author || item.handle || "评论"}${item.authorReplied ? " · 作者已回复" : ""}${item.nested ? " · 楼中楼" : ""} · ${commentIntent(item.text)} · ${scoreComment(item, currentContext?.tweetText || "")} 分`, "who"),
         textEl("p", item.text),
         actionRow([
           makeButton("用作回复材料", "outlined", () => {
@@ -2076,6 +2112,7 @@ function currentSearchQuery() {
 }
 
 function renderSearchResults(items) {
+  items = dedupePosts(items || []);
   lastSearchResults = items || [];
   if (!items.length) {
     els.searchList.replaceChildren(metaText("还没有同类帖。先搜索，结果会在新标签页打开，当前材料会留着。"));
@@ -2228,6 +2265,7 @@ async function generate(action) {
     }
     await logOp(ACTION_LABELS[action] || action, activeGenerationContext()?.tweetUrl || "");
     els.modelMeta.textContent = [result.model || "", usageLabel(result.usage)].filter(Boolean).join(" · ");
+    runSafe(() => rememberUsage(action, result));
     if (!(action === "recreate" && els.hint.dataset.locked === "1" && /配图失败/.test(els.hint.textContent || ""))) {
       const sourceCheck = ["post", "rewrite", "recreate", "thread", "shorten"].includes(action)
         ? localPublishCheck(draftText, {
@@ -4783,7 +4821,7 @@ async function compressImageSrc(src, spec) {
 
 async function exportFullBackup() {
   const payload = previewMode ? {} : await send("EXPORT_BACKUP");
-  payload.version = globalThis.chrome?.runtime?.getManifest?.().version || "0.29.2";
+  payload.version = globalThis.chrome?.runtime?.getManifest?.().version || "0.30.0";
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -4821,6 +4859,112 @@ async function importFullBackup() {
   setHint(`已导入备份：素材 ${result?.library || 0} 条，收藏 ${result?.bookmarks || 0} 条，草稿 ${result?.drafts || 0} 条。API Key 仍使用本机现有设置。`);
 }
 
+const USAGE_KEY = "xops.usageLog";
+const SNAPSHOT_KEY = "xops.materialSnapshots";
+
+async function rememberUsage(action, result = {}) {
+  if (previewMode) return;
+  const stored = await chrome.storage.local.get(USAGE_KEY);
+  const entries = Array.isArray(stored[USAGE_KEY]) ? stored[USAGE_KEY] : [];
+  const tokens = Number(result.usage?.total_tokens || result.usage?.totalTokens || 0);
+  entries.unshift({ action, model: result.model || "", tokens, ok: true, at: new Date().toISOString() });
+  await chrome.storage.local.set({ [USAGE_KEY]: entries.slice(0, 80) });
+}
+
+async function rememberMaterialSnapshot(context = currentContext) {
+  if (previewMode || !context) return "";
+  const key = context.tweetUrl || context.url || "";
+  if (!key) return "";
+  const stored = await chrome.storage.local.get(SNAPSHOT_KEY);
+  const map = stored[SNAPSHOT_KEY] && typeof stored[SNAPSHOT_KEY] === "object" ? stored[SNAPSHOT_KEY] : {};
+  const previous = map[key];
+  const text = String(context.tweetText || context.pageText || "");
+  map[key] = { text, capturedAt: new Date().toISOString(), kind: materialKind(context) };
+  await chrome.storage.local.set({ [SNAPSHOT_KEY]: map });
+  if (previous?.text && previous.text !== text) return "材料正文和上次读取相比有变化。";
+  if (previous?.text) return "材料正文和上次读取一致。";
+  return "已记下这次材料快照。";
+}
+
+async function showMaterialAudit() {
+  const context = currentContext || {};
+  const snapshotNote = await rememberMaterialSnapshot(context);
+  const library = previewMode ? [] : await send("GET_LIBRARY");
+  renderInsight([
+    ...relationNotes(context),
+    materialCompleteness(context).label,
+    `材料评分 ${materialScore(context)}。`,
+    `分段 ${splitMaterialSections(context.tweetText || context.pageText || "").length} 段。`,
+    extractKeyData(context.tweetText || context.pageText || "").length
+      ? `关键数据：${extractKeyData(context.tweetText || context.pageText || "").join("、")}`
+      : "没有抽出关键数字。",
+    `与素材库重复 ${findDuplicateSafe(library, context)} 条。`,
+    snapshotNote,
+    context.readError || "读取没有报错。需要重试时点「刷新」。",
+    context.selection ? "已保留选中文本，可只针对这段解释或改写。" : "没有选中文本。",
+  ]);
+  switchTab("ops");
+}
+
+function findDuplicateSafe(library, context) {
+  const url = context.tweetUrl || context.url || "";
+  return library.filter((item) => (url && item.url === url) || (item.text && context.tweetText && item.text.slice(0, 40) === String(context.tweetText).slice(0, 40))).length;
+}
+
+function showReplyValue() {
+  const replies = currentContext?.replies || [];
+  const rows = highValueReplies(replies, currentContext?.tweetText || "");
+  renderInsight(rows.length ? rows.map((item) => `${item.intent} · ${item.score} 分 · ${item.author || "评论"}：${item.text}`) : ["还没有高价值评论。先打开帖子详情并刷新。"]);
+  switchTab("ops");
+}
+
+function showSearchResearch() {
+  const words = expandSearchTerms(selectedKeywords.length ? selectedKeywords : aiKeywords);
+  const tags = classifySearchTags(words).map((item) => `${item.kind}：${item.word}`);
+  renderInsight([...searchResearchNotes(lastSearchResults || currentContext?.searchResults || [], words), ...tags.slice(0, 8)]);
+  switchTab("ops");
+}
+
+function showDraftScore() {
+  const draft = els.output.value.trim();
+  const quality = draftQuality(draft, currentContext || {});
+  renderInsight([`草稿质量分 ${quality.score}。`, ...quality.notes, ...threadLogicNotes(draft), ...mediaRiskNotes(currentContext || {}, draft)]);
+  switchTab("ops");
+}
+
+async function showOpsOverview() {
+  const drafts = previewMode ? [] : await send("GET_DRAFT_HISTORY");
+  const library = previewMode ? [] : await send("GET_LIBRARY");
+  const bookmarks = previewMode ? [] : await send("GET_BOOKMARKS");
+  const log = previewMode ? [] : await send("GET_OPS_LOG");
+  renderInsight(opsOverview({ drafts, library, bookmarks, log }));
+  switchTab("ops");
+}
+
+async function showDiagnose() {
+  const settings = previewMode ? {} : await send("GET_SETTINGS");
+  const usage = previewMode ? [] : ((await chrome.storage.local.get(USAGE_KEY))[USAGE_KEY] || []);
+  let storageNote = "预览模式不读取本机存储占用。";
+  if (!previewMode) {
+    const stored = await send("GET_STORAGE_USAGE");
+    if (stored?.bytes != null) storageNote = `本机存储约 ${Math.round(stored.bytes / 1024)} KB。`;
+  }
+  renderInsight([...diagnoseNotes({ context: currentContext || {}, settings }), usageSummary(usage), storageNote]);
+  switchTab("ops");
+}
+
+async function showOptimizeAudit() {
+  const library = previewMode ? [] : await send("GET_LIBRARY");
+  const rows = runOptimizeAudit({
+    context: currentContext || {},
+    draft: els.output.value.trim(),
+    library,
+    posts: lastSearchResults || currentContext?.searchResults || [],
+  });
+  renderInsight(rows.map((item) => `${String(item.id).padStart(3, "0")} ${item.title}：${item.detail}`));
+  switchTab("ops");
+}
+
 async function showWeeklyRecap() {
   const drafts = previewMode ? [] : await send("GET_DRAFT_HISTORY");
   const log = previewMode ? [] : await send("GET_OPS_LOG");
@@ -4856,6 +5000,13 @@ const COMMANDS = [
   ["打开来源页", () => runSafe(() => openUrl(currentContext?.tweetUrl || currentContext?.url))],
   ["停止生成", cancelGeneration],
   ["每周复盘", () => runSafe(showWeeklyRecap)],
+  ["材料体检", () => runSafe(showMaterialAudit)],
+  ["评论价值", showReplyValue],
+  ["搜索研究", showSearchResearch],
+  ["草稿评分", showDraftScore],
+  ["运营总览", () => runSafe(showOpsOverview)],
+  ["异常诊断", () => runSafe(showDiagnose)],
+  ["百项对照", () => runSafe(showOptimizeAudit)],
 ];
 
 function openCommandPalette() {
